@@ -137,6 +137,8 @@ If an axle-bearing branch also contains the whole body, selecting its parent may
 
 Pure empty placement locators can be selected explicitly; their names remain attached to their moving anchor. Locators with their own animations or fixed children need a suitable body group instead. Skin/bone and procedural-placement behavior still needs an in-game check.
 
+For emitted models, groups with both `models` and `locators` in the wiki's `transformatorConfig.params.randomGroups` convention are supported. Non-empty model lists count as body content even when the parent contains only fixed wheels. Locator entries follow the selected group's moving content; model choices and original emission callbacks are preserved. Keep emission parent names in these locator arrays; hard-coded parent names and other custom parameter schemas are not retargeted automatically. Referenced anchors remain available without sway in inactive LODs.
+
 ## Controlling the sway LOD range
 
 `skipFromLod = 2` enables sway in LODs 0 and 1. It can be used with or without `sections`. It must be a positive integer no larger than the model's LOD count. Use the opt-out tag to disable sway entirely.

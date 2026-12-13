@@ -18,6 +18,12 @@ local metadata = {
 	cameraConfig = { positions = { { group = "body" } } },
 	foreign = { group = "body", nested = { childId = "body" } },
 	swayingWaying = { sections = { { group = "body" } } },
+	transformatorConfig = {
+		params = {
+			randomGroups = { { locators = { "body", "fixed" }, models = { "example::/body.mdl" } } },
+			foreign = { locators = { "body" } },
+		},
+	},
 }
 local bindings = references.collect(metadata)
 assert(references.hasReferences(bindings, targets))
@@ -36,6 +42,10 @@ assert(metadata.railVehicle.config.group == "body")
 assert(metadata.cameraConfig.positions[1].group == "body")
 assert(metadata.foreign.group == "body" and metadata.foreign.nested.childId == "body")
 assert(metadata.swayingWaying.sections[1].group == "body")
+assert(metadata.transformatorConfig.params.randomGroups[1].locators[1] == "body_content")
+assert(metadata.transformatorConfig.params.randomGroups[1].locators[2] == "fixed")
+assert(metadata.transformatorConfig.params.randomGroups[1].models[1] == "example::/body.mdl")
+assert(metadata.transformatorConfig.params.foreign.locators[1] == "body")
 assert(not references.hasReferences(references.collect(metadata), targets))
 local labels = references.defaultLabels(metadata)
 assert(#labels == 1 and labels[1] == metadata.labelList.labels[2])
@@ -43,4 +53,22 @@ local root = {}
 local original = { [root] = { names = { body = { {} } } } }
 references.validate(bindings, targets, original, { [root] = { body_content = 1, body_mesh = 1, body_placement = 1 } })
 assert(not pcall(references.validate, bindings, targets, original, { [root] = {} }))
+for _, groups in ipairs({ false, { false }, { named = { locators = { "body" } } }, { { locators = { "body" } } } }) do
+	local foreign = { transformatorConfig = { params = { randomGroups = groups } } }
+	assert(#references.collect(foreign) == 0, "unsupported randomGroups schemas remain opaque")
+end
+local emptyChoices =
+	{ transformatorConfig = { params = { randomGroups = { { models = {}, locators = { "body" } } } } } }
+assert(#references.collect(emptyChoices) == 0, "empty model lists do not declare emitted content")
+for _, groups in ipairs({
+	{ [2] = { models = { "example::/body.mdl" }, locators = { "body" } } },
+	{ { models = { "example::/body.mdl" }, locators = false } },
+	{ { models = false, locators = { "body" } } },
+	{ { models = { false }, locators = { "body" } } },
+}) do
+	assert(
+		not pcall(references.collect, { transformatorConfig = { params = { randomGroups = groups } } }),
+		"invalid emission schemas must fail explicitly"
+	)
+end
 print("Model reference checks passed")

@@ -57,6 +57,8 @@ Multi-group fake-bogie rigs, including locomotive/tender sets and Jacobs-bogie m
 
 When a rig has one detected body group, separate rigid fittings such as couplers receive the same motion about that body's pivot. Their original placement groups retain authored track steering, while axle branches and skinned articulation connectors stay outside this added motion. Paired couplers on adjoining carriages are not synchronised with one another.
 
+Emitted models using the wiki's `transformatorConfig.params.randomGroups[].locators` convention follow the corresponding moving attachments, including unanimated anchors beyond the sway LOD limit. Non-empty model lists count as body content even when the parent contains only fixed wheels. Other parameter schemas remain opaque. Mid Century Boxcars' randomly emitted bodies are supported; its inconsistent LOD 1 wheel names are recognised for sway exclusion without changing authored names or the native axle configuration.
+
 When James' Reusable US Assets is active, turn off its **Enable Railcar Swaying** option. Both mods deliberately preserve custom transformators, so enabling both sway implementations stacks their motion on vehicles that use James' helper.
 
 PRR B6sa/B6sb scripted valve gear is supported through its author's `buildLodTables` API. After sway or onboard cameras change the hierarchy, the adapter rebuilds part indices and node counts while retaining the solver geometry. An unavailable or incompatible builder leaves the model unchanged with a diagnostic.
@@ -245,7 +247,7 @@ Use `--game-dir` or `TPF3_GAME_DIR` to select the installation. Supply a `.mdl` 
 | `model_analysis` | Per-LOD name, parent, axle, and subtree indices; section detection. |
 | `model_modifier` | Coordinate model preparation, compatibility, cameras, and runtime configuration. |
 | `model_injection` / `model_nodes` | Select and apply motion wrappers using the hierarchy indices. |
-| `model_references` | Collect and validate known game attachments; keep unknown mod metadata opaque. |
+| `model_references` | Collect and validate known attachments and documented model emissions; keep other mod metadata opaque. |
 | `model_cameras` / `camera_compatibility` | Select and anchor onboard views; integrate optional Auto Passenger Cameras data. |
 | `model_compatibility` / `origin_loader` | Optional weather/cant adapters and authored callback loading. |
 | `model_transaction` / `model_reporting` | Prepare an isolated draft, commit a complete model, and report the result. |

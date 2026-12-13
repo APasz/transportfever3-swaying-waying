@@ -568,7 +568,7 @@ local function inferredWheelbase(
     )
 end
 
-local function axleNames(metadata: DynamicTable): StringSet
+local function axleNames(metadata: DynamicTable, fileName: string): StringSet
     local names: StringSet = {}
     local config = railVehicleConfig(metadata)
     if config == nil then
@@ -579,6 +579,14 @@ local function axleNames(metadata: DynamicTable): StringSet
         for _, name in ipairs(axles as {any}) do
             if type(name) == "string" then
                 names[name as string] = true
+            end
+        end
+    end
+    local aliases = compatibility.axleAliases(fileName)
+    if aliases ~= nil then
+        for alias, original in pairs(aliases as {string: string}) do
+            if names[original] then
+                names[alias] = true
             end
         end
     end

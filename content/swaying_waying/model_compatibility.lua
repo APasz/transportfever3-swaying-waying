@@ -17,6 +17,14 @@ local validation = ug_require("apasz_swaying_waying::/swaying_waying/values.lua"
 local dynamicTable = validation.asTable
 local dynamicArray = validation.asArray
 
+local MID_CENTURY_BOXCAR = "mid_century_boxcars::/waggon/tmbh/mid_century_boxcar_rndm.mdl"
+local MID_CENTURY_AXLE_ALIASES = {
+	["front b1 w1"] = "front b2 w3",
+	["front b1 w2"] = "front b2 w4",
+	["rear b2 w3"] = "rear b1 w1",
+	["rear b2 w4"] = "rear b1 w2",
+}
+
 local WEATHER_MOD_ID = "just_more_weather_1"
 local SNOW_POWDER_MODULE = WEATHER_MOD_ID .. "::/jmw/neige_poudre.lua"
 
@@ -344,6 +352,9 @@ local module = {
 	isDirect = usesDirectTransformator,
 	isBodyContainer = function(name)
 		return name == constants.ROOT_NODE or name == "devers_roulis"
+	end,
+	axleAliases = function(fileName)
+		return fileName == MID_CENTURY_BOXCAR and MID_CENTURY_AXLE_ALIASES or nil
 	end,
 }
 return module

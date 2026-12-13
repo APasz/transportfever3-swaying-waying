@@ -10,6 +10,15 @@ local type ModelNode = SwayingWaying.ModelNode
 
 local type ModelAdapter = function(any): integer
 
+-- This wagon swaps its bogie numbers in LOD 1 without updating its shared axle list.
+local MID_CENTURY_BOXCAR = "mid_century_boxcars::/waggon/tmbh/mid_century_boxcar_rndm.mdl"
+local MID_CENTURY_AXLE_ALIASES: {string: string} = {
+    ["front b1 w1"] = "front b2 w3",
+    ["front b1 w2"] = "front b2 w4",
+    ["rear b2 w3"] = "rear b1 w1",
+    ["rear b2 w4"] = "rear b1 w2",
+}
+
 local WEATHER_MOD_ID = "just_more_weather_1"
 local SNOW_POWDER_MODULE = WEATHER_MOD_ID .. "::/jmw/neige_poudre.lua"
 
@@ -376,6 +385,9 @@ local module: SwayingWaying.ModelCompatibility = {
     isDirect = usesDirectTransformator,
     isBodyContainer = function(name: string): boolean
         return name == constants.ROOT_NODE or name == "devers_roulis"
+    end,
+    axleAliases = function(fileName: string): {string: string} | nil
+        return fileName == MID_CENTURY_BOXCAR and MID_CENTURY_AXLE_ALIASES or nil
     end,
 }
 return module

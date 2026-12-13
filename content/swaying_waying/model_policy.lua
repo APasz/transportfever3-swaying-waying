@@ -486,7 +486,7 @@ local function inferredWheelbase(model, placement, group)
 	return math.max(constants.MIN_WHEELBASE, math.min(constants.MAX_WHEELBASE, length * 0.65))
 end
 
-local function axleNames(metadata)
+local function axleNames(metadata, fileName)
 	local names = {}
 	local config = railVehicleConfig(metadata)
 	if config == nil then
@@ -497,6 +497,14 @@ local function axleNames(metadata)
 		for _, name in ipairs(axles) do
 			if type(name) == "string" then
 				names[name] = true
+			end
+		end
+	end
+	local aliases = compatibility.axleAliases(fileName)
+	if aliases ~= nil then
+		for alias, original in pairs(aliases) do
+			if names[original] then
+				names[alias] = true
 			end
 		end
 	end

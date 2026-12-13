@@ -155,7 +155,7 @@ local function wrapMixedBranches(node, context, isRoot, animations)
 	end
 
 	local hasAxleBranch = false
-	local hasFreeBranch = nodes.hasContent(node)
+	local hasFreeBranch = nodes.hasContent(node) or context.model.emissionGroups[nodeName] == true
 	for _, child in ipairs(children) do
 		if isAxleBranch(child, context.fixedBranches) then
 			hasAxleBranch = true
@@ -456,9 +456,15 @@ local function addSwayNodes(
 		injectionLodCount(fileName, lods, transformatorConfig, options, originalTransformator)
 
 	local attachmentBindings = references.collect(metadata)
+	local emissionGroups = {}
+	for _, binding in ipairs(attachmentBindings) do
+		if binding.kind == "emission" then
+			emissionGroups[binding.target] = true
+		end
+	end
 	local placement = vehiclePlacementData(attachmentBindings)
 	local targets = placement.groups
-	local names = axleNames(metadata)
+	local names = axleNames(metadata, fileName)
 	local attachmentTargets = {}
 	local placementTargets = {}
 	local movedMeshes = {}
@@ -472,6 +478,7 @@ local function addSwayNodes(
 		fileName = fileName,
 		originalTransformator = originalTransformatorName,
 		axleNames = names,
+		emissionGroups = emissionGroups,
 		placementGroups = targets,
 		pivot = pivotHeight(modelTable),
 		references = referenceTargets,

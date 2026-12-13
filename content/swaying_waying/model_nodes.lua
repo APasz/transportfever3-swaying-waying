@@ -386,7 +386,9 @@ local function wrapNode(node, context, isRoot, animations, frame, sectionNames)
 			swayingChildren[#swayingChildren + 1] = child
 		end
 	end
-	if #swayingChildren == 0 then
+	local emittedBody = context.model.emissionGroups[nodeName]
+		or (isRoot and context.model.emissionGroups[ROOT_NODE_NAME])
+	if #swayingChildren == 0 and not emittedBody then
 		return nil
 	end
 

@@ -116,7 +116,7 @@ global record SwayingWaying
         pivot: function(RawTable): number
         wheelbase: function(RawTable, PlacementData, string | nil): number
         placement: function({ModelReference}): PlacementData
-        axles: function(RawTable): {string: boolean}
+        axles: function(RawTable, string): {string: boolean}
         referencesAnimationFile: function(any, string): boolean
     end
 
@@ -150,6 +150,7 @@ global record SwayingWaying
         refresh: function(string, RawTable, string, RawTable)
         isDirect: function(any): boolean
         isBodyContainer: function(string): boolean
+        axleAliases: function(string): {string: string} | nil
     end
 
     record Config
@@ -392,6 +393,7 @@ global record SwayingWaying
         fileName: string
         originalTransformator: string
         axleNames: {string: boolean}
+        emissionGroups: {string: boolean}
         placementGroups: {string: boolean}
         pivot: number
         references: ReferenceTargets
@@ -439,13 +441,14 @@ global record SwayingWaying
 
     enum ReferenceKind
         "attachment"
+        "emission"
         "placement"
         "mesh"
     end
 
     record ModelReference
         owner: RawTable
-        field: string
+        field: string | integer
         target: string
         kind: ReferenceKind
     end

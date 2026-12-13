@@ -3,13 +3,67 @@ local type RawTable = SwayingWaying.RawTable
 local type Binding = SwayingWaying.ModelReference
 local MAX_PLACEMENT_DEPTH = 8
 
-local function bind(owner: RawTable, field: string, kind: SwayingWaying.ReferenceKind, bindings: {Binding})
+local function bind(owner: RawTable, field: string | integer, kind: SwayingWaying.ReferenceKind, bindings: {Binding})
     local target = owner[field]
     if target == nil or target == "" then
         return
     end
-    assert(type(target) == "string", "Invalid model reference: " .. field)
+    assert(type(target) == "string", "Invalid model reference: " .. tostring(field))
     bindings[#bindings + 1] = { owner = owner, field = field, target = target as string, kind = kind }
+end
+
+local function emissionGroup(value: any): RawTable | nil
+    local group = validation.asTable(value)
+    if group ~= nil and (group as RawTable).models ~= nil and (group as RawTable).locators ~= nil then
+        return group
+    end
+    return nil
+end
+
+local function emissionArray(value: any, label: string): RawTable, integer
+    local entries = validation.asTable(value)
+    local count = entries ~= nil and validation.arraySize(entries as RawTable) or nil
+    assert(count ~= nil, "Random model " .. label .. " must be a dense array")
+    return entries as RawTable, count as integer
+end
+
+local function emissionReferences(metadata: RawTable, bindings: {Binding})
+    local config = validation.asTable(metadata.transformatorConfig)
+    local params = config ~= nil and validation.asTable((config as RawTable).params) or nil
+    if params == nil or (params as RawTable).randomGroups == nil then
+        return
+    end
+    local groups = validation.asTable((params as RawTable).randomGroups)
+    if groups == nil then
+        return
+    end
+    local recognized = false
+    for _, entry in pairs(groups as RawTable) do
+        if emissionGroup(entry) ~= nil then
+            recognized = true
+            break
+        end
+    end
+    if not recognized then
+        return
+    end
+    local entries, groupCount = emissionArray(groups, "groups")
+    for groupIndex = 1, groupCount do
+        local group = emissionGroup(entries[groupIndex])
+        if group ~= nil then
+            local choices, choiceCount = emissionArray((group as RawTable).models, "choices")
+            local locators, count = emissionArray((group as RawTable).locators, "locators")
+            for index = 1, choiceCount do
+                assert(type(choices[index]) == "string" and choices[index] ~= "",
+                    "Random model choices must be non-empty resource strings")
+            end
+            if choiceCount > 0 then
+                for index = 1, count do
+                    bind(locators, index, "emission", bindings)
+                end
+            end
+        end
+    end
 end
 
 local function arrayReferences(value: any, field: string, kind: SwayingWaying.ReferenceKind, bindings: {Binding})
@@ -43,6 +97,7 @@ end
 
 local function collect(metadata: RawTable): {Binding}
     local bindings: {Binding} = {}
+    emissionReferences(metadata, bindings)
     arrayReferences(metadata.seats, "group", "attachment", bindings)
     arrayReferences(metadata.lights, "meshId", "mesh", bindings)
     arrayReferences(metadata.lightSources, "meshId", "mesh", bindings)

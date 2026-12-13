@@ -17,8 +17,64 @@ local function bind(owner, field, kind, bindings)
 	if target == nil or target == "" then
 		return
 	end
-	assert(type(target) == "string", "Invalid model reference: " .. field)
+	assert(type(target) == "string", "Invalid model reference: " .. tostring(field))
 	bindings[#bindings + 1] = { owner = owner, field = field, target = target, kind = kind }
+end
+
+local function emissionGroup(value)
+	local group = validation.asTable(value)
+	if group ~= nil and (group).models ~= nil and (group).locators ~= nil then
+		return group
+	end
+	return nil
+end
+
+local function emissionArray(value, label)
+	local entries = validation.asTable(value)
+	local count = entries ~= nil and validation.arraySize(entries) or nil
+	assert(count ~= nil, "Random model " .. label .. " must be a dense array")
+	return entries, count
+end
+
+local function emissionReferences(metadata, bindings)
+	local config = validation.asTable(metadata.transformatorConfig)
+	local params = config ~= nil and validation.asTable((config).params) or nil
+	if params == nil or (params).randomGroups == nil then
+		return
+	end
+	local groups = validation.asTable((params).randomGroups)
+	if groups == nil then
+		return
+	end
+	local recognized = false
+	for _, entry in pairs(groups) do
+		if emissionGroup(entry) ~= nil then
+			recognized = true
+			break
+		end
+	end
+	if not recognized then
+		return
+	end
+	local entries, groupCount = emissionArray(groups, "groups")
+	for groupIndex = 1, groupCount do
+		local group = emissionGroup(entries[groupIndex])
+		if group ~= nil then
+			local choices, choiceCount = emissionArray((group).models, "choices")
+			local locators, count = emissionArray((group).locators, "locators")
+			for index = 1, choiceCount do
+				assert(
+					type(choices[index]) == "string" and choices[index] ~= "",
+					"Random model choices must be non-empty resource strings"
+				)
+			end
+			if choiceCount > 0 then
+				for index = 1, count do
+					bind(locators, index, "emission", bindings)
+				end
+			end
+		end
+	end
 end
 
 local function arrayReferences(value, field, kind, bindings)
@@ -52,6 +108,7 @@ end
 
 local function collect(metadata)
 	local bindings = {}
+	emissionReferences(metadata, bindings)
 	arrayReferences(metadata.seats, "group", "attachment", bindings)
 	arrayReferences(metadata.lights, "meshId", "mesh", bindings)
 	arrayReferences(metadata.lightSources, "meshId", "mesh", bindings)
