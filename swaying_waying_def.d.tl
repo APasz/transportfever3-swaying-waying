@@ -49,6 +49,7 @@ global record SwayingWaying
         asArray: function(any): {any} | nil
         nodeSuffix: function(string): string
         nonnegative: function(any): boolean
+        nonnegativeInteger: function(any): boolean
         wheelbase: function(any): boolean
         positiveInteger: function(any): integer | nil
         arraySize: function(RawTable): integer | nil
@@ -111,20 +112,21 @@ global record SwayingWaying
         carrier: function(RawTable): SwayingWayingCarrier | nil
         vehicleSettings: function(string, RawTable, number): VehicleMotionSettings | nil
         lodCount: function(string, {any}, RawTable | nil, ModelOptions, any): integer, integer | nil
+        transformatorName: function(RawTable | nil): string | nil
         authoredSway: function(RawTable, RawTable | nil): boolean
         axisSign: function({any}): number
         pivot: function(RawTable): number
         wheelbase: function(RawTable, PlacementData, string | nil): number
         placement: function({ModelReference}): PlacementData
         axles: function(RawTable, string): {string: boolean}
-        referencesAnimationFile: function(any, string): boolean
+        animationFile: function(any): string | nil
     end
 
     enum ModelFailure
         "invalid active LOD root"
         "invalid section groups"
         "body groups could not be identified"
-        "tilting body for skinned placements could not be identified"
+        "no consistent body for skinned placements"
         "no body groups wrapped"
     end
 
@@ -310,6 +312,7 @@ global record SwayingWaying
 
     record ModelCameras
         scope: function(RawTable): {RawTable: boolean} | nil
+        repairBodyAnchor: function(string, RawTable, {ModelNode: {string: integer}}): boolean
         positions: function(RawTable): {any}
         validate: function(RawTable, any)
         capture: function(string, RawTable, CameraMode, ?boolean): CameraPlan
@@ -376,6 +379,8 @@ global record SwayingWaying
         axles: {ModelNode: boolean}
         swayable: {ModelNode: boolean}
         rigid: {ModelNode: boolean}
+        hasSkin: boolean
+        tilting: {ModelNode} | nil
         seen: {ModelNode: boolean}
     end
 
@@ -383,9 +388,10 @@ global record SwayingWaying
         index: function({any}, {string: boolean}, {string: boolean}): {ModelNode: NodeIndex}
         activeRoots: function(string, {any}, integer): {ModelNode} | nil
         validateSections: function(string, {ModelNode}, {ModelSection}, boolean, {ModelNode: NodeIndex}): boolean
-        placementTargets: function({ModelNode}, {string: boolean}, {string: boolean}, {ModelNode: NodeIndex}): {{string: boolean}} | nil
+        placementTargets: function({ModelNode}, {string: boolean}, {ModelNode: NodeIndex}): {{string: boolean}} | nil
         bodyTargets: function({ModelNode}, {string: boolean}, {ModelNode: NodeIndex}): {{string: boolean}} | nil
-        tiltingBodyWithSkinnedPlacements: function({ModelNode}, {string: boolean}, {ModelNode: NodeIndex}): {{string: boolean}} | nil, boolean
+        fixedAxleBodies: function({ModelNode}, {ModelNode: NodeIndex}, {string: boolean}): {ModelNode: ModelNode} | nil
+        bodyWithSkinnedPlacements: function({ModelNode}, {string: boolean}, {ModelNode: NodeIndex}, {string: boolean}): {{string: boolean}} | nil, boolean
         sections: function(string, {ModelNode}, {string: boolean}, PlacementData, {ModelNode: NodeIndex}): {ModelSection} | nil
     end
 
@@ -395,6 +401,8 @@ global record SwayingWaying
         axleNames: {string: boolean}
         emissionGroups: {string: boolean}
         placementGroups: {string: boolean}
+        skinnedPlacements: boolean
+        fixedAxleBodies: {ModelNode: ModelNode} | nil
         pivot: number
         references: ReferenceTargets
         wrappers: WrapperRegistry
@@ -409,6 +417,7 @@ global record SwayingWaying
 
     record ModelNodes
         get: function(any): ModelNode | nil
+        preorder: function(ModelNode): {ModelNode}, {string: integer}
         validate: function(any, ?{ModelNode: NodeIndex}): {ModelNode: {string: integer}}
         identity: function(number): {number}
         transform: function(ModelNode | nil): {number}
@@ -454,6 +463,9 @@ global record SwayingWaying
     end
 
     record ModelReferences
+        seats: function(RawTable): {any}
+        resolveIndexed: function(RawTable)
+        placements: function(RawTable): {ModelReference}
         collect: function(RawTable): {ModelReference}
         hasReferences: function({ModelReference}, ReferenceTargets): boolean
         retarget: function({ModelReference}, ReferenceTargets)

@@ -19,7 +19,7 @@ local function safeNodeSuffix(name: string): string
     return (name:gsub("[^%w_]", "_"))
 end
 
-local function validLag(value: any): boolean
+local function nonnegative(value: any): boolean
     return type(value) == "number"
         and (value as number) >= 0.0
         and (value as number) < math.huge
@@ -31,12 +31,12 @@ local function validWheelbase(value: any): boolean
         and (value as number) <= constants.MAX_WHEELBASE
 end
 
+local function nonnegativeInteger(value: any): boolean
+    return nonnegative(value) and (value as number) % 1 == 0
+end
+
 local function positiveInteger(value: any): integer | nil
-    if type(value) == "number"
-        and (value as number) >= 1.0
-        and (value as number) < math.huge
-        and (value as number) == math.floor(value as number)
-    then
+    if nonnegativeInteger(value) and (value as number) > 0 then
         return value as integer
     end
     return nil
@@ -44,6 +44,7 @@ end
 
 local function denseArraySize(value: DynamicTable): integer | nil
     local count = 0
+    local highest = 0
     for key in pairs(value) do
         if type(key) ~= "number"
             or (key as number) < 1.0
@@ -52,13 +53,9 @@ local function denseArraySize(value: DynamicTable): integer | nil
             return nil
         end
         count = count + 1
+        if (key as integer) > highest then highest = key as integer end
     end
-    for index = 1, count do
-        if value[index] == nil then
-            return nil
-        end
-    end
-    return count
+    return highest == count and count or nil
 end
 
 local function clamp(value: number, minimum: number, maximum: number): number
@@ -75,7 +72,8 @@ local module: SwayingWaying.Values = {
     clamp = clamp,
     asArray = dynamicArray,
     nodeSuffix = safeNodeSuffix,
-    nonnegative = validLag,
+    nonnegative = nonnegative,
+    nonnegativeInteger = nonnegativeInteger,
     wheelbase = validWheelbase,
     positiveInteger = positiveInteger,
     arraySize = denseArraySize,

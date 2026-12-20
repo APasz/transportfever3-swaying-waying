@@ -44,10 +44,13 @@ local record VehicleTags
     slow: boolean
 end
 
-local record AuthoredSwayChannels
-    sway: boolean
-    tenderSway: boolean
-end
+local AUTHORED_MOTION_FILES: {string: string} = {
+    [constants.AUTHORED_SWAY_ANIMATION] = constants.BASE_TILT_ANIMATION,
+    [constants.AUTHORED_TENDER_SWAY_ANIMATION] = constants.BASE_TILT_ANIMATION,
+    am_lift = "ani/am_lift.ani",
+    am_pitch = "ani/am_pitch.ani",
+    am_roll = "ani/am_roll.ani",
+}
 
 local function carrierOf(metadata: DynamicTable): SwayingWayingCarrier | nil
     local authoredCarrier: any = nil
@@ -236,51 +239,41 @@ local function vehicleMotionSettings(
     }
 end
 
-local function referencesAnimationFile(value: any, fileName: string): boolean
+local function animationFile(value: any): string | nil
     local animation = dynamicTable(value)
-    local params = animation ~= nil
-        and dynamicTable((animation as DynamicTable).params)
-        or nil
-    return params ~= nil
-        and (params as DynamicTable).id == fileName
+    if animation == nil or (animation as DynamicTable).type ~= "FILE_REF" then return nil end
+    local params = dynamicTable((animation as DynamicTable).params)
+    local id = params ~= nil and (params as DynamicTable).id or nil
+    return type(id) == "string" and id as string or nil
 end
 
-local function collectAuthoredSwayChannels(
-    value: any,
-    channels: AuthoredSwayChannels,
-    depth: integer
-)
-    if channels.sway and channels.tenderSway then
-        return
-    end
+local function hasAuthoredMotion(value: any, channels: StringSet, depth: integer): boolean
     local candidate = dynamicTable(value)
     if candidate == nil or depth > MAX_NODE_DEPTH then
-        return
+        return false
     end
     local node = candidate as ModelNode
     local animations = dynamicTable(node.animations)
     if animations ~= nil then
-        local present = animations as DynamicTable
-        channels.sway = channels.sway
-            or referencesAnimationFile(
-                present[constants.AUTHORED_SWAY_ANIMATION],
-                constants.BASE_TILT_ANIMATION
-            )
-        channels.tenderSway = channels.tenderSway
-            or referencesAnimationFile(
-                present[constants.AUTHORED_TENDER_SWAY_ANIMATION],
-                constants.BASE_TILT_ANIMATION
-            )
+        for name, animation in pairs(animations as {string: any}) do
+            local file = AUTHORED_MOTION_FILES[name]
+            if file ~= nil and animationFile(animation) == file then
+                channels[name] = true
+                if (channels[constants.AUTHORED_SWAY_ANIMATION] and channels[constants.AUTHORED_TENDER_SWAY_ANIMATION])
+                    or (channels.am_lift and channels.am_pitch and channels.am_roll)
+                then
+                    return true
+                end
+            end
+        end
     end
     local children = node.children
     if children ~= nil then
         for _, child in ipairs(children as {ModelNode}) do
-            collectAuthoredSwayChannels(child, channels, depth + 1)
-            if channels.sway and channels.tenderSway then
-                break
-            end
+            if hasAuthoredMotion(child, channels, depth + 1) then return true end
         end
     end
+    return false
 end
 
 local function activeLodCount(
@@ -381,10 +374,20 @@ local function injectionLodCount(
     return inheritedCount, nil
 end
 
+local function transformatorName(config: DynamicTable | nil): string | nil
+    if config == nil then return nil end
+    local transformator = dynamicTable((config as DynamicTable).transformator)
+    if transformator == nil then return nil end
+    local name = (transformator as DynamicTable).name
+    return type(name) == "string" and name as string or nil
+end
+
 local function hasAuthoredSwayAnimations(
     model: DynamicTable,
     transformatorConfig: DynamicTable | nil
 ): boolean
+    local name = transformatorName(transformatorConfig)
+    if name == nil or name == "" or compatibility.isDirect(name) then return false end
     local lodsCandidate = dynamicArray(model.lods)
     if lodsCandidate == nil then
         return false
@@ -399,15 +402,7 @@ local function hasAuthoredSwayAnimations(
         local root = lod ~= nil
             and nodes.get((lod as DynamicTable).node)
             or nil
-        if root == nil then
-            return false
-        end
-        local channels: AuthoredSwayChannels = {
-            sway = false,
-            tenderSway = false,
-        }
-        collectAuthoredSwayChannels(root, channels, 0)
-        if not channels.sway or not channels.tenderSway then
+        if root == nil or not hasAuthoredMotion(root, {}, 0) then
             return false
         end
     end
@@ -598,12 +593,13 @@ local module: SwayingWaying.ModelPolicy = {
     carrier = carrierOf,
     vehicleSettings = vehicleMotionSettings,
     lodCount = injectionLodCount,
+    transformatorName = transformatorName,
     authoredSway = hasAuthoredSwayAnimations,
     axisSign = modelAxisSignFor,
     pivot = pivotHeight,
     wheelbase = inferredWheelbase,
     placement = vehiclePlacementData,
     axles = axleNames,
-    referencesAnimationFile = referencesAnimationFile,
+    animationFile = animationFile,
 }
 return module

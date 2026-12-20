@@ -127,6 +127,29 @@ for _, renamed in ipairs({ false, true }) do
 end
 
 do
+	local env, modifier = environment(wagonFixture.new())
+	local model = modelWithRoots(false)
+	model.metadata.railVehicle.config = { axles = { "wheel" } }
+	model.metadata.particleSystem = { emitters = { { child = "RootNode" } } }
+	for index, lod in ipairs(model.lods) do
+		if index > 1 then
+			lod.node.name = nil
+		end
+		lod.node.mesh, lod.node.transf = nil, fixture.identity()
+		lod.node.children[2] = { name = "wheel", mesh = "wheel.msh" }
+	end
+	local original = model.lods[2].node
+	modify(modifier, model, "Disabled", true, "tests::/unnamed_matching_root.mdl")
+	assert(model.metadata.transformatorConfig, table.concat(env.warnings, "\n"))
+	equal(model.lods[2].node, original, "a matching unnamed root needs no extra parent")
+	equal(original.name, "RootNode", "the original root provides the shared frame")
+	for _, lod in ipairs(model.lods) do
+		assert(fixture.descendantNamed(lod.node, model.metadata.particleSystem.emitters[1].child))
+		assert(fixture.childNamed(lod.node, "wheel"), "axles stay outside the shared attachment frame")
+	end
+end
+
+do
 	local wagon = wagonFixture.new({ extras = {} })
 	local env, _, adapter, nodes = environment(wagon)
 	local model = modelWithRoots(true)

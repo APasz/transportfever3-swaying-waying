@@ -4,7 +4,7 @@ local validation = ug_require("apasz_swaying_waying::/swaying_waying/values.lua"
 local policy = ug_require("apasz_swaying_waying::/swaying_waying/model_policy.lua") as SwayingWaying.ModelPolicy
 local dynamicTable = validation.asTable
 local validLodDistance = validation.nonnegative
-local referencesAnimationFile = policy.referencesAnimationFile
+local animationFile = policy.animationFile
 local type DynamicTable = SwayingWaying.RawTable
 local type NameMap = {string: string}
 local type StringSet = {string: boolean}
@@ -43,11 +43,7 @@ local function hasMotionAnimation(node: ModelNode): boolean
     for name, value in pairs(animations as DynamicTable) do
         if type(name) == "string" then
             local fileName = MOTION_NODE_ANIMATION_FILES[name as string]
-            local animation = dynamicTable(value)
-            if fileName ~= nil and animation ~= nil
-                and (animation as DynamicTable).type == "FILE_REF"
-                and referencesAnimationFile(animation, fileName)
-            then
+            if fileName ~= nil and animationFile(value) == fileName then
                 return true
             end
         end

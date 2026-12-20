@@ -472,7 +472,7 @@ local function validTransform(value)
 	return true
 end
 
-local function validateNode(value, visiting, validated, names, depth)
+local function validateNode(value, checked, names, depth, order)
 	if type(value) ~= "table" then
 		error("Model children must be node tables")
 	end
@@ -480,11 +480,13 @@ local function validateNode(value, visiting, validated, names, depth)
 	if depth > MAX_NODE_DEPTH then
 		error("Model hierarchy exceeds the supported depth")
 	end
-	if visiting[node] then
-		error("Model hierarchy contains a cycle")
-	end
-	if validated[node] then
+	if checked[node] ~= nil then
+		assert(checked[node], "Model hierarchy contains a cycle")
+		assert(order == nil, "Indexed hierarchy reuses a node in multiple positions")
 		return
+	end
+	if order ~= nil then
+		(order)[#order + 1] = node
 	end
 	if node.name ~= nil and type(node.name) ~= "string" then
 		error("Model node names must be strings")
@@ -507,13 +509,19 @@ local function validateNode(value, visiting, validated, names, depth)
 		if count == nil then
 			error("Model node children must be a dense array")
 		end
-		visiting[node] = true
+		checked[node] = false
 		for index = 1, count do
-			validateNode((node.children)[index], visiting, validated, names, depth + 1)
+			validateNode((node.children)[index], checked, names, depth + 1, order)
 		end
-		visiting[node] = nil
 	end
-	validated[node] = true
+	checked[node] = true
+end
+
+local function preorder(root)
+	local result = {}
+	local names = {}
+	validateNode(root, {}, names, 0, result)
+	return result, names
 end
 
 local function validate(model, original)
@@ -529,7 +537,7 @@ local function validate(model, original)
 		if lod ~= nil and type((lod).node) == "table" then
 			local root = (lod).node
 			local names = {}
-			validateNode(root, {}, {}, names, 0)
+			validateNode(root, {}, names, 0, nil)
 			if original ~= nil then
 				local previous = (original)[root]
 				assert(previous ~= nil, "Prepared LOD root identity changed")
@@ -549,6 +557,7 @@ end
 
 local module = {
 	get = nodeTable,
+	preorder = preorder,
 	validate = validate,
 	identity = identityTransform,
 	transform = transformOf,

@@ -37,6 +37,14 @@ local FALLBACK_ACTIVE_LOD_COUNT = 2
 
 local MAX_NODE_DEPTH = constants.MAX_MODEL_NODE_DEPTH
 
+local AUTHORED_MOTION_FILES = {
+	[constants.AUTHORED_SWAY_ANIMATION] = constants.BASE_TILT_ANIMATION,
+	[constants.AUTHORED_TENDER_SWAY_ANIMATION] = constants.BASE_TILT_ANIMATION,
+	am_lift = "ani/am_lift.ani",
+	am_pitch = "ani/am_pitch.ani",
+	am_roll = "ani/am_roll.ani",
+}
+
 local function carrierOf(metadata)
 	local authoredCarrier = nil
 	local transportCandidate = dynamicTable(metadata.transportVehicle)
@@ -199,39 +207,46 @@ local function vehicleMotionSettings(fileName, metadata, vehicleVariation)
 	}
 end
 
-local function referencesAnimationFile(value, fileName)
+local function animationFile(value)
 	local animation = dynamicTable(value)
-	local params = animation ~= nil and dynamicTable((animation).params) or nil
-	return params ~= nil and (params).id == fileName
+	if animation == nil or (animation).type ~= "FILE_REF" then
+		return nil
+	end
+	local params = dynamicTable((animation).params)
+	local id = params ~= nil and (params).id or nil
+	return type(id) == "string" and id or nil
 end
 
-local function collectAuthoredSwayChannels(value, channels, depth)
-	if channels.sway and channels.tenderSway then
-		return
-	end
+local function hasAuthoredMotion(value, channels, depth)
 	local candidate = dynamicTable(value)
 	if candidate == nil or depth > MAX_NODE_DEPTH then
-		return
+		return false
 	end
 	local node = candidate
 	local animations = dynamicTable(node.animations)
 	if animations ~= nil then
-		local present = animations
-		channels.sway = channels.sway
-			or referencesAnimationFile(present[constants.AUTHORED_SWAY_ANIMATION], constants.BASE_TILT_ANIMATION)
-
-		channels.tenderSway = channels.tenderSway
-			or referencesAnimationFile(present[constants.AUTHORED_TENDER_SWAY_ANIMATION], constants.BASE_TILT_ANIMATION)
+		for name, animation in pairs(animations) do
+			local file = AUTHORED_MOTION_FILES[name]
+			if file ~= nil and animationFile(animation) == file then
+				channels[name] = true
+				if
+					(channels[constants.AUTHORED_SWAY_ANIMATION] and channels[constants.AUTHORED_TENDER_SWAY_ANIMATION])
+					or (channels.am_lift and channels.am_pitch and channels.am_roll)
+				then
+					return true
+				end
+			end
+		end
 	end
 	local children = node.children
 	if children ~= nil then
 		for _, child in ipairs(children) do
-			collectAuthoredSwayChannels(child, channels, depth + 1)
-			if channels.sway and channels.tenderSway then
-				break
+			if hasAuthoredMotion(child, channels, depth + 1) then
+				return true
 			end
 		end
 	end
+	return false
 end
 
 local function activeLodCount(lods, transformatorConfig)
@@ -318,7 +333,23 @@ local function injectionLodCount(fileName, lods, transformatorConfig, options, o
 	return inheritedCount, nil
 end
 
+local function transformatorName(config)
+	if config == nil then
+		return nil
+	end
+	local transformator = dynamicTable((config).transformator)
+	if transformator == nil then
+		return nil
+	end
+	local name = (transformator).name
+	return type(name) == "string" and name or nil
+end
+
 local function hasAuthoredSwayAnimations(model, transformatorConfig)
+	local name = transformatorName(transformatorConfig)
+	if name == nil or name == "" or compatibility.isDirect(name) then
+		return false
+	end
 	local lodsCandidate = dynamicArray(model.lods)
 	if lodsCandidate == nil then
 		return false
@@ -331,15 +362,7 @@ local function hasAuthoredSwayAnimations(model, transformatorConfig)
 	for lodIndex = 1, activeCount do
 		local lod = dynamicTable(lods[lodIndex])
 		local root = lod ~= nil and nodes.get((lod).node) or nil
-		if root == nil then
-			return false
-		end
-		local channels = {
-			sway = false,
-			tenderSway = false,
-		}
-		collectAuthoredSwayChannels(root, channels, 0)
-		if not channels.sway or not channels.tenderSway then
+		if root == nil or not hasAuthoredMotion(root, {}, 0) then
 			return false
 		end
 	end
@@ -516,12 +539,13 @@ local module = {
 	carrier = carrierOf,
 	vehicleSettings = vehicleMotionSettings,
 	lodCount = injectionLodCount,
+	transformatorName = transformatorName,
 	authoredSway = hasAuthoredSwayAnimations,
 	axisSign = modelAxisSignFor,
 	pivot = pivotHeight,
 	wheelbase = inferredWheelbase,
 	placement = vehiclePlacementData,
 	axles = axleNames,
-	referencesAnimationFile = referencesAnimationFile,
+	animationFile = animationFile,
 }
 return module

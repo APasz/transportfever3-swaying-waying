@@ -2405,6 +2405,47 @@ assertEqual(
 	"unrelated sway animation names still receive generic sway"
 )
 
+do
+	local function suspension()
+		local body = { name = "shell", mesh = "body.msh" }
+		for _, channel in ipairs({ "am_roll", "am_pitch", "am_lift" }) do
+			body = {
+				name = channel,
+				animations = { [channel] = { type = "FILE_REF", params = { id = "ani/" .. channel .. ".ani" } } },
+				children = { body },
+			}
+		end
+		return { node = body }
+	end
+	for _, case in ipairs({
+		{ name = "ride", transformator = "custom.trf", owned = true },
+		{ name = "cant", transformator = "devers_1::/vehicle/train/devers/devers_any.trf", owned = true },
+		{ name = "native", transformator = "::/vehicle/train/shared/default_train.trf", owned = false },
+		{ name = "partial", transformator = "custom.trf", owned = false, incomplete = true },
+		{ name = "wrong_type", transformator = "custom.trf", owned = false, wrongType = true },
+	}) do
+		local model = railModel(case.transformator)
+		model.lods = { suspension(), suspension() }
+		local config = model.metadata.transformatorConfig
+		config.skipFromLod = 2
+		if case.incomplete then
+			model.lods[2].node.animations.am_lift.params.id = "ani/door.ani"
+		elseif case.wrongType then
+			model.lods[1].node.animations.am_lift.type = "KEYFRAME"
+		end
+		modelModifier.modify("tests::/suspension_" .. case.name .. ".mdl", model, { intensity = 1 })
+		assertEqual(
+			config.params.swayingWaying == nil,
+			case.owned,
+			"require all suspension channels in every active LOD"
+		)
+		if case.owned then
+			assertEqual(config.transformator.name, case.transformator, "preserve the suspension controller")
+			assertEqual(model.lods[1].node.children[1].name, "am_pitch", "preserve the original pivots")
+		end
+	end
+end
+
 local tramModel = railModel(nil, "TRAM")
 modelModifier.modify("example::/vehicle/tram/tram.mdl", tramModel, {
 	intensity = 1.0,

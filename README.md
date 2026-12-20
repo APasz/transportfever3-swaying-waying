@@ -55,6 +55,8 @@ Every selected LOD must adapt safely before any changes are committed; rejected 
 
 Multi-group fake-bogie rigs, including locomotive/tender sets and Jacobs-bogie multiple units, keep their authored engine, tender, root, connector, and skin-bone placement groups unchanged. The mod identifies safe axle-bearing body groups per active LOD, allowing normal LOD-specific group names; if it cannot identify those groups safely, it leaves the model unchanged.
 
+On trains such as the NSW Mariyung, the body, doors and lights sit alongside the bogies and flexible gangways. They share one sway pivot while the bogie frames, wheels and gangway bones keep their original placement. Connector names can vary between LODs. A unique authored tilting body takes priority when present.
+
 When a rig has one detected body group, separate rigid fittings such as couplers receive the same motion about that body's pivot. Their original placement groups retain authored track steering, while axle branches and skinned articulation connectors stay outside this added motion. Paired couplers on adjoining carriages are not synchronised with one another.
 
 Emitted models using the wiki's `transformatorConfig.params.randomGroups[].locators` convention follow the corresponding moving attachments, including unanimated anchors beyond the sway LOD limit. Non-empty model lists count as body content even when the parent contains only fixed wheels. Other parameter schemas remain opaque. Mid Century Boxcars' randomly emitted bodies are supported; its inconsistent LOD 1 wheel names are recognised for sway exclusion without changing authored names or the native axle configuration.
@@ -67,7 +69,7 @@ Real Track Cant is supported in either mod order. Its cant roll composes with bo
 
 Real Track Cant's generic `devers_any` wrapper forwards the original custom transformator's `getEmittableModelsScript` and `computeEmittedModelsScript` callbacks, including their parameters, alongside update and particle callbacks. The earlier missing-callback limitation is resolved in the installed build checked on 2026-10-24.
 
-Authored camera entries retain their order, fields, and anchors. Optional onboard cameras add stable and body-following views at a shared neutral viewpoint; see below for placement and compatibility details.
+Authored camera entries retain their order, viewpoint and field of view. The adapter resolves numeric camera groups before inserting pivots. Where the game generates different body mesh names for different LODs, the adapter supplies a shared anchor only after verifying the rigid body and its coordinate frame in every LOD. Optional onboard cameras add stable and body-following views at a shared neutral viewpoint.
 
 The rail snow-powder particle transformator from Realistic Environment Pro (formerly Just More Weather) is preserved in either mod order. Swaying Waying delegates installation to that mod's own idempotent model adapter when the mod is enabled. Installed but disabled copies are left inactive.
 
@@ -75,12 +77,20 @@ The rail snow-powder particle transformator from Realistic Environment Pro (form
 
 ### Installed-mod sway audit
 
-The 2026-10-25 offline pass inspected 4,950 candidate models from the installed mod.io collection. Of 2,798 rail/tram models, 2,712 accept sway, 20 retain their own USRA sway, and 40 are empty menu/helper models. The remaining 26 are safely skipped:
+On 2026-12-21 the offline checker adapted 10,794 of 11,031 candidate files. Another 29 models kept their own suspension, 149 were skipped, 53 were non-rail and six Kessel 200 wagons failed transform validation. No previously supported model became a skip or failure.
 
-| Models | Remaining limitation |
+The adapter now handles 463 previously skipped models. Numeric seat references accounted for 64, numeric particle attachments for 383, and inconsistent attachment frames across LODs for eight Class 66 and eight Köf II locomotives.
+
+A separate check with optional integrations disabled verified the body fix across 7,604 active LODs on 3,651 models from 24 mods. It checked that the body received roll, pitch and heave while wheels, bogie frames and skinned connectors stayed outside those pivots.
+
+#### Earlier audit
+
+The 2026-10-25 offline pass inspected 4,950 candidate models from the installed mod.io collection. Of 2,798 rail/tram models, 2,712 accepted sway, 20 retained their own USRA sway, and 40 were empty menu/helper models. That pass skipped the following 26 models.
+
+| Models | Reason for skipping and current status |
 | --- | --- |
-| 6 Köf II locomotives (`maikc_koef_ii`) | Body containers change between active LODs; shared attachment targets cannot be preserved safely yet. |
-| 14 JNR 111/113 vehicles (`pz7_jnr_series111`) | Numeric seat-group references need a verified conversion to TPF3's named attachments. |
+| 6 Köf II locomotives (`maikc_koef_ii`) | Resolved. The chassis and separate fittings share the root pivot when the chassis frame matches the root exactly. |
+| 14 JNR 111/113 vehicles (`pz7_jnr_series111`) | Resolved. The adapter now converts numeric seat groups to named attachments before changing the hierarchy. |
 | 6 Kessel 200 wagons (`mcs_gtw4`) | Authored node transforms do not contain the required 16 finite values. |
 
 This pass enables 206 previously skipped variants: 186 KiHa 261 models by retaining a consistent placement container as distant LODs omit bogies, and 20 FS E.636, FS ALn 663, and BR 130 models by recognising native `::shared/...` transformator names. Relative and foreign-namespace custom transformators retain their own callback resolution.
@@ -111,11 +121,11 @@ Placement prefers valid crew viewpoints facing within 45 degrees of the model's 
 
 The internal `multipleCrewSeats` boolean in `src/swaying_waying/camera_config.tl` defaults to false. In the regular camera modes, enabling it creates the selected views for every valid crew seat, including reverse-facing drivers, firemen, and assistants. Exact duplicate viewpoints are suppressed; passenger seats are excluded. Extra modes always select one representative viewpoint. Regenerate Lua and reload the save after changing the developer switch.
 
-Generated camera anchors exist in every model LOD. They stay outside authored animation branches that could collapse their axes when crew or lights are hidden; the known native tilt and Real Track Cant roll animations remain safe to follow. Views without a safe anchor are skipped and logged. Distant LODs retain the viewpoint without enabling procedural motion beyond its configured range. Camera failures leave independently safe sway work intact. Existing author opt-outs and author-owned sway exclusions still apply.
+Generated camera anchors exist in every model LOD. They stay outside animation branches that could collapse their axes when crew or lights are hidden. Cameras can follow native tilt, the E353's `tilt_15` animation and Real Track Cant roll. Views without a safe anchor are skipped and logged. Distant LODs retain the viewpoint without enabling procedural motion beyond its configured range. Camera failures leave independently safe sway work intact. Existing author opt-outs and author-owned sway exclusions still apply.
 
 Auto Passenger Cameras (`dome_wagon_cameras`, formerly Wagon Cameras) has optional model-data compatibility, checked against installed revision 6 in both modifier orders. Its helper modules are loaded only when the mod is enabled. Its own generator supplies its automatic views before ours can suppress them; configured extras remain its responsibility. The adapter preserves complete existing camera entries and checks generated transforms, FOVs, and unique attachment names against every real LOD hierarchy. Added views are included in its camera-overlay layout.
 
-For its known missing-`RootNode` fallback, the adapter supplies a real parent anchor where the coordinate frames can be preserved safely. Existing trees, named attachments, and neutral world poses are retained, including rotated/scaled roots and shared LOD trees. This repair also runs when our onboard cameras are disabled and sway is enabled, so the other modifier can run afterwards. Unsafe rebasing is skipped with a diagnostic.
+For its known missing-`RootNode` fallback, the adapter reuses an unnamed, unanimated root if its coordinate frame matches exactly. Otherwise it supplies a parent anchor where the coordinate frames can be preserved safely. Existing trees, named attachments, and neutral world poses are retained, including rotated/scaled roots and shared LOD trees. This repair also runs when our onboard cameras are disabled and sway is enabled, so the other modifier can run afterwards. Unsafe rebasing is skipped with a diagnostic.
 
 Adapter generation, onboard camera additions, and overlay updates have separate rollback boundaries. A failure is logged once per model and stage; independently safe sway and camera work continues. Missing or incompatible optional APIs do not disable Swaying Waying. This integration does not change Auto Passenger Cameras' UI, input tracking, or bridge. It cannot guarantee the safety of cameras another modifier adds later, or repair arbitrary invalid existing camera entries. Other camera modifiers that append to the existing list retain their views; modifiers that replace the list later can still discard earlier additions.
 
@@ -202,7 +212,7 @@ Use `swaying_waying_none` to opt a vehicle out of Swaying Waying entirely. It ta
 
 Use `swaying_waying_only_camera` to retain camera additions while disabling our vehicle motion, or `swaying_waying_no_camera` to retain sway while disabling our camera additions. Add these to `metadata.transportVehicle.filterTags`. Both respect player settings; combining them disables both features. Existing authored cameras remain available. See the [author guide](docs/model-authors.md#enabling-only-cameras-or-only-sway) for camera-mode behavior.
 
-Models that already provide paired `sway` and `tender_sway` tilt-animation pivots are treated as author-owned and left completely unchanged, including their hierarchy and transformator configuration, unless their author explicitly enables camera-only integration with `swaying_waying_only_camera`. Their original sway remains intact. This prevents Swaying Waying from interfering with the USRA steam locomotives or with wrappers such as Real Track Cant; those vehicles continue to use their own sway implementation rather than this mod's track and maintenance response.
+USRA steam locomotives and AM415 trains keep their own suspension. Swaying Waying leaves models with [recognised suspension animations](docs/model-authors.md#models-with-custom-transformators) unchanged to avoid applying motion twice. Authors can still enable camera additions with `swaying_waying_only_camera`.
 
 ## Development
 
@@ -236,7 +246,7 @@ To check installed vanilla train, wagon, and tram models without launching the g
 python3 scripts/check_game_models.py
 ```
 
-Use `--game-dir` or `TPF3_GAME_DIR` to select the installation. Supply a `.mdl` file or mod directory to check author content, and repeat `--dependency /path/to/mod` for required resource providers. `--verbose` includes per-LOD diagnostics; `--strict` fails on adaptation warnings or skipped rail models, while explicit opt-outs are successful. Load failures and rest-geometry changes always fail. See the [author guide](docs/model-authors.md#checking-a-model) for examples and limits.
+Use `--game-dir` or `TPF3_GAME_DIR` to select the installation. Supply a `.mdl` file or mod directory to check author content, and repeat `--dependency /path/to/mod` for required resource providers. `--verbose` includes per-LOD diagnostics. `--strict` fails on adaptation warnings or skipped rail models. Explicit opt-outs and recognised author-owned suspension count as successful checks. Load failures and rest-geometry changes always fail. See the [author guide](docs/model-authors.md#checking-a-model) for examples and limits.
 
 ### Code layout
 

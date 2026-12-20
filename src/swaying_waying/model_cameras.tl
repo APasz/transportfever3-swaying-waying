@@ -21,6 +21,7 @@ local FREIGHT_HEIGHT_CLEARANCE = 0.5
 local MATCH_TOLERANCE = 0.0001
 local CAMERA_SAFE_ANIMATION_FILES: {string: boolean} = {
     [constants.BASE_TILT_ANIMATION:gsub("^::", "")] = true,
+    ["jr_e353_series_tf3::/vehicle/train/jr_east_e353/ani/tilt_15.ani"] = true,
     ["devers_1::/vehicle/train/devers/ani/devers_roll.ani"] = true,
 }
 
@@ -61,14 +62,10 @@ local function safeAnimations(node: ModelNode, motion: {string: boolean}): boole
         return true
     end
     for _, entry in pairs(node.animations as {string: any}) do
-        local animation = values.asTable(entry)
-        local params = animation ~= nil and values.asTable((animation as RawTable).params) or nil
-        local id = params ~= nil and (params as RawTable).id or nil
+        local id = policy.animationFile(entry)
         -- Authored visibility animations can collapse a node's axes to zero.
-        -- Native tilt and Real Track Cant use known non-collapsing transforms.
-        if animation == nil or (animation as RawTable).type ~= "FILE_REF" or type(id) ~= "string"
-            or not CAMERA_SAFE_ANIMATION_FILES[(id as string):gsub("^::", "")]
-        then
+        -- Allow only known non-collapsing transforms.
+        if id == nil or not CAMERA_SAFE_ANIMATION_FILES[(id as string):gsub("^::", "")] then
             return false
         end
     end
@@ -264,6 +261,78 @@ local function samePose(left: {number}, right: {number}): boolean
     return true
 end
 
+-- The game names an unnamed first mesh "<basename>_1". Its LOD suffix
+-- changes that name even when the cab stays on the same rigid body.
+local function firstBodyMesh(root: ModelNode): ModelNode | nil, string | nil
+    local child = root.children ~= nil and (root.children as {ModelNode})[1] or nil
+    if child == nil or root.animations ~= nil or root.skin ~= nil or root.skinMaterials ~= nil then return nil, nil end
+    local body = child as ModelNode
+    if body.animations ~= nil or body.skin ~= nil or body.skinMaterials ~= nil or type(body.mesh) ~= "string"
+        or (body.children ~= nil and #body.children > 0)
+    then
+        return nil, nil
+    end
+    local stem = (body.mesh as string):match("([^/\\]+)%.msh$")
+    if stem == nil or (body.name ~= nil and body.name ~= stem .. "_1") then return nil, nil end
+    return body, stem
+end
+
+local function bodyFamily(stem: string): string
+    return (stem:gsub("_l%d+$", ""):gsub("_body_%l$", "_body"))
+end
+
+local function repairBodyAnchor(fileName: string, model: RawTable, counts: {ModelNode: {string: integer}}): boolean
+    local metadata = model.metadata as RawTable
+    local camera = values.asTable(metadata.cameraConfig)
+    local positions = camera ~= nil and values.asArray((camera as RawTable).positions) or nil
+    if positions == nil or #positions == 0 then return false end
+    local lods = model.lods as {RawTable}
+    if lods == nil or lods[1] == nil or nodes.get(lods[1].node) == nil then return false end
+    local root = lods[1].node as ModelNode
+    local first, stem = firstBodyMesh(root)
+    if first == nil then return false end
+    local name = (stem as string) .. "_1"
+    local referenced = false
+    for _, entry in ipairs(positions as {any}) do
+        local group = type(entry) == "table" and (entry as RawTable).group or nil
+        if group == 1 or group == name then
+            referenced = true
+            break
+        end
+    end
+    if not referenced or #references.placements(metadata) > 0 then return false end
+    local options = values.asTable(metadata.swayingWaying)
+    if options ~= nil and (options as RawTable).sections ~= nil then return false end
+    local axles = policy.axles(metadata, fileName)
+    if axles[name] then return false end
+    local family = bodyFamily(stem as string)
+    local frame = nodes.multiply(nodes.transform(root), nodes.transform(first))
+    if nodes.inverse(frame) == nil then return false end
+    -- Check every target before writing. Never steal an existing anchor.
+    for _, lod in ipairs(lods) do
+        local parent = nodes.get(lod.node)
+        if parent == nil then return false end
+        local body, mesh = firstBodyMesh(parent as ModelNode)
+        if body == nil or bodyFamily(mesh as string) ~= family or axles[nodes.name(body as ModelNode, "")]
+            or not samePose(frame, nodes.multiply(nodes.transform(parent), nodes.transform(body)))
+        then return false end
+        local count = counts[parent as ModelNode][name] or 0
+        if count ~= ((body as ModelNode).name == name and 1 or 0) then return false end
+    end
+    local changed = false
+    for _, lod in ipairs(lods) do
+        local body = ((lod.node as ModelNode).children as {ModelNode})[1]
+        if body.name == nil then
+            body.name = name
+            changed = true
+        elseif body.name ~= name then
+            nodes.ensureAttachmentAnchor(body, name)
+            changed = true
+        end
+    end
+    return changed
+end
+
 local function aligned(left: {number}, right: {number}, column: integer, minimum: number): boolean
     local dot, leftLength, rightLength = 0.0, 0.0, 0.0
     for offset = 1, 3 do
@@ -425,16 +494,15 @@ local function capture(fileName: string, model: RawTable, mode: SwayingWaying.Ca
         return plan
     end
     local metadata = model.metadata as RawTable
-    local placement = policy.placement(references.collect(metadata))
+    local placement = policy.placement(references.placements(metadata))
     plan.placementGroups = placement.groups
     local index = indexRoot(modelRoots(model)[1], {}, placement.groups)
     local authored = authoredViews(metadata, index)
-    local provider = values.asTable(metadata.seatProvider)
-    local seats = provider ~= nil and values.asArray((provider as RawTable).seats) or values.asArray(metadata.seats)
+    local seats = references.seats(metadata)
     assert(type(config.multipleCrewSeats) == "boolean", "Multiple crew cameras switch must be a boolean")
     local crewSeat = 0
     local preferredForward, preferredDriving = false, false
-    for _, entry in ipairs(seats or {}) do
+    for _, entry in ipairs(seats) do
         local seat = values.asTable(entry)
         if seat ~= nil and (seat as RawTable).crew == true then
             crewSeat = crewSeat + 1
@@ -462,7 +530,7 @@ local function capture(fileName: string, model: RawTable, mode: SwayingWaying.Ca
         end
     end
     if extra == true and #plan.views == 0 then
-        for _, entry in ipairs(seats or {}) do
+        for _, entry in ipairs(seats) do
             local seat = values.asTable(entry)
             if seat ~= nil and (seat as RawTable).crew ~= true then
                 local view = seatView(index, seat as RawTable, authored, placement)
@@ -707,6 +775,7 @@ end
 
 local module: SwayingWaying.ModelCameras = {
     scope = cameraScope,
+    repairBodyAnchor = repairBodyAnchor,
     positions = cameraPositions, validate = validate, capture = capture, apply = apply,
 }
 return module

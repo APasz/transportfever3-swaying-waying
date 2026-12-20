@@ -252,67 +252,55 @@ local function singleBodyContainer(
 end
 
 local function wrapSingleBodyAttachments(
-    node: ModelNode,
     bodyName: string,
     context: SwayingWaying.LodContext,
     animations: SwayingWaying.MotionAnimations | nil,
-    depth: integer,
     index: SwayingWaying.NodeIndex
 )
-    if depth > MAX_NODE_DEPTH then
-        return
-    end
-    local children = node.children
-    if children == nil then
-        return
-    end
-    local body: ModelNode | nil = nil
-    for _, child in ipairs(children as {ModelNode}) do
-        if nodes.name(child, "") == bodyName then
-            body = child
-            break
+    local entries = index.names[bodyName]
+    if entries == nil or #entries ~= 1 then return end
+    local body = entries[1]
+    if context.model.skinnedPlacements and body.children ~= nil then
+        -- Another connector can share the rig without owning a placement bone.
+        for _, child in ipairs(body.children as {ModelNode}) do
+            if not index.rigid[child] then context.fixedBranches[child] = true end
         end
     end
-    if body ~= nil then
-        local bodyTransform = nodes.transform(body)
-        local bodyInverse = nodes.inverse(bodyTransform)
-        if bodyInverse == nil then
-            logger.warnOnce(
-                "attachment-frame:" .. context.model.fileName .. ":" .. bodyName,
-                "Cannot align body attachments to a singular or invalid transform on " .. context.model.fileName
-            )
-            return
-        end
-        for _, child in ipairs(children as {ModelNode}) do
-            if child ~= body
-                and index.rigid[child] == true
-            then
-                local attachment = child
-                local transform = nodes.transform(attachment)
-                local inverse = nodes.inverse(transform)
-                if inverse ~= nil then
-                    -- Keep authored placement/yaw outside motion, but rotate its
-                    -- visible content about the body's context.model.pivot in the body's axes.
-                    local frame: SwayingWaying.MotionFrame = {
-                        fromBody = nodes.multiply(inverse as {number}, bodyTransform),
-                        toBody = nodes.multiply(bodyInverse as {number}, transform),
-                    }
-                    local wrapped = nodes.wrap(attachment, context, false, animations, frame)
-                    if wrapped ~= nil then
-                        context.model.references.attachments[nodes.name(attachment, "")] = (wrapped as SwayingWaying.WrappedNode).contentName
-                    end
-                else
-                    logger.warnOnce(
-                        "attachment-frame:" .. context.model.fileName .. ":" .. nodes.name(attachment, ""),
-                        "Cannot align a body attachment with a singular or invalid transform on " .. context.model.fileName
-                    )
+    local parent = index.parents[body]
+    if parent == nil then return end
+    local children = (parent as ModelNode).children as {ModelNode}
+    if #children == 1 then return end
+    local bodyTransform = nodes.transform(body)
+    local bodyInverse = nodes.inverse(bodyTransform)
+    if bodyInverse == nil then
+        logger.warnOnce(
+            "attachment-frame:" .. context.model.fileName .. ":" .. bodyName,
+            "Cannot align body attachments to a singular or invalid transform on " .. context.model.fileName
+        )
+        return
+    end
+    for _, attachment in ipairs(children) do
+        if attachment ~= body and index.rigid[attachment] and index.swayable[attachment] then
+            local transform = nodes.transform(attachment)
+            local inverse = nodes.inverse(transform)
+            if inverse ~= nil then
+                -- Keep authored placement/yaw outside motion, but rotate its
+                -- visible content about the body's pivot in the body's axes.
+                local frame: SwayingWaying.MotionFrame = {
+                    fromBody = nodes.multiply(inverse as {number}, bodyTransform),
+                    toBody = nodes.multiply(bodyInverse as {number}, transform),
+                }
+                local wrapped = nodes.wrap(attachment, context, false, animations, frame)
+                if wrapped ~= nil then
+                    context.model.references.attachments[nodes.name(attachment, "")] = (wrapped as SwayingWaying.WrappedNode).contentName
                 end
+            else
+                logger.warnOnce(
+                    "attachment-frame:" .. context.model.fileName .. ":" .. nodes.name(attachment, ""),
+                    "Cannot align a body attachment with a singular or invalid transform on " .. context.model.fileName
+                )
             end
         end
-        return
-    end
-    for _, child in ipairs(children as {ModelNode}) do
-        wrapSingleBodyAttachments(child, bodyName, context, animations, depth + 1, index)
     end
 end
 
@@ -361,7 +349,7 @@ local function wrapAutomaticLod(
     if stableTargets ~= nil then
         local bodyName = onlyGroup(stableTargets as StringSet)
         if bodyName ~= nil then
-            wrapSingleBodyAttachments(root, bodyName as string, context, animations, 0, model.indices[root])
+            wrapSingleBodyAttachments(bodyName as string, context, animations, model.indices[root])
         end
         indexFixedPlacementBranches(
             model.placementGroups,
@@ -373,8 +361,12 @@ local function wrapAutomaticLod(
     end
     local wrappedCount = 0
     if singlePlacementGroup ~= nil then
-        local container = singleBodyContainer(root, model, singlePlacementGroup as string)
-        local isRoot = container == root
+        local body = model.fixedAxleBodies ~= nil and (model.fixedAxleBodies as {ModelNode: ModelNode})[root] or nil
+        local container = body or singleBodyContainer(root, model, singlePlacementGroup as string)
+        if body ~= nil then
+            wrapSingleBodyAttachments(nodes.name(container, ""), context, animations, model.indices[root])
+        end
+        local isRoot = container == root or body ~= nil
         local wrapped = nodes.wrap(container, context, isRoot, animations, nil)
         if wrapped ~= nil then
             recordBodyGroup(bodyGroups, nodes.name(container, ""))
@@ -531,6 +523,7 @@ local function addSwayNodes(
         axleNames = names,
         emissionGroups = emissionGroups,
         placementGroups = targets,
+        skinnedPlacements = false,
         pivot = pivotHeight(modelTable),
         references = referenceTargets,
         wrappers = nodes.registry(indices),
@@ -562,47 +555,33 @@ local function addSwayNodes(
     local pivot = diagnostics.pivot
     local singlePlacementGroup = onlyGroup(targets)
     local automaticBodyTargets: {StringSet} | nil = nil
-    local placementBodyTargets: {StringSet} | nil = nil
-    if sectionMode == "shared" then
-        local skinnedPlacements: boolean
-        automaticBodyTargets, skinnedPlacements = analysis.tiltingBodyWithSkinnedPlacements(activeRoots, targets, diagnostics.indices)
-        if skinnedPlacements and automaticBodyTargets == nil then
-            reports.skipped(diagnostics, lods, activeCount, "tilting body for skinned placements could not be identified")
-            return empty
-        end
-    end
-    if sectionMode == "shared" and automaticBodyTargets == nil then
-        placementBodyTargets = placementBodyTargetsByLod(
-            activeRoots,
-            names,
-            targets,
-            diagnostics.indices
-        )
-        if placementBodyTargets ~= nil then
-            local inferredSections = automaticSections(
-                fileName,
-                activeRoots,
-                (placementBodyTargets as {StringSet})[1],
-                placement,
-                diagnostics.indices
-            )
-            if inferredSections ~= nil then
-                sections = inferredSections as {MotionSection}
-                sectionMode = "inferred"
+    if sectionMode == "shared" and next(targets) ~= nil then
+        automaticBodyTargets, diagnostics.skinnedPlacements =
+            analysis.bodyWithSkinnedPlacements(activeRoots, targets, indices, names)
+        if diagnostics.skinnedPlacements then
+            if automaticBodyTargets == nil then
+                reports.skipped(diagnostics, lods, activeCount, "no consistent body for skinned placements")
+                return empty
             end
-        end
-    end
-    if automaticBodyTargets == nil and sectionMode == "shared"
-        and next(targets) ~= nil
-        and singlePlacementGroup == nil
-    then
-        local inferredTargets = placementBodyTargets
-            or bodyTargetsByLod(activeRoots, names, diagnostics.indices)
-        if inferredTargets ~= nil then
-            automaticBodyTargets = inferredTargets
-        else
-            reports.skipped(diagnostics, lods, activeCount, "body groups could not be identified")
-            return empty
+        elseif singlePlacementGroup == ROOT_NODE_NAME then
+            diagnostics.fixedAxleBodies = analysis.fixedAxleBodies(activeRoots, indices, names)
+        elseif singlePlacementGroup == nil then
+            local placed = placementBodyTargetsByLod(activeRoots, targets, indices)
+            if placed == nil then
+                automaticBodyTargets = bodyTargetsByLod(activeRoots, names, indices)
+                if automaticBodyTargets == nil then
+                    reports.skipped(diagnostics, lods, activeCount, "body groups could not be identified")
+                    return empty
+                end
+            else
+                local inferred = automaticSections(fileName, activeRoots, (placed as {StringSet})[1], placement, indices)
+                if inferred ~= nil then
+                    sections = inferred as {MotionSection}
+                    sectionMode = "inferred"
+                else
+                    automaticBodyTargets = placed
+                end
+            end
         end
     end
     local automaticAnimations = bindings.get(0, secondaryMotionEnabled)

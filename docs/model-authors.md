@@ -171,7 +171,7 @@ The checker discovers `mod.json` and the mod's content directory. For a standalo
 
 Use `--game-dir /path/to/Transport\ Fever\ 3` or `TPF3_GAME_DIR` for a non-default installation. Omitting the target checks vanilla rail models as before.
 
-The checker loads model factories, relative/namespaced helpers, and original transformator callbacks. It reports each author's model and checks that adaptation preserves visual content, materials, skins, and geometry at rest. `--verbose` shows selected groups and per-LOD results. Load errors or changed rest geometry always return a failure exit status; `--strict` also fails on skipped rail models and warnings. Explicit opt-outs succeed.
+The checker loads model factories, relative/namespaced helpers, and original transformator callbacks. It reports each author's model and checks that adaptation preserves visual content, materials, skins, and geometry at rest. `--verbose` shows selected groups and per-LOD results. Load errors or changed rest geometry always return a failure exit status. `--strict` also fails on skipped rail models and warnings. Explicit opt-outs and recognised author-owned suspension pass.
 
 This is an offline load/adaptation check. It does not render meshes, run the game's simulation, or reproduce the complete enabled-mod loading order. A resource that needs native game APIs may require in-game validation. Finish by checking forward/reverse travel, LOD transitions, articulated placement, doors and other animations, wheels, seats, labels, particles, and cameras in game.
 
@@ -179,4 +179,10 @@ This is an offline load/adaptation check. It does not render meshes, run the gam
 
 Keep your original transformator. Swaying Waying wraps its supported callbacks and forwards their capture parameters. Avoid relying on cached numeric hierarchy indices across model modifiers: injecting motion groups changes those indices. Named groups and the metadata contract above are the supported author interface.
 
-Models with existing paired `sway` and `tender_sway` tilt pivots remain author-owned and are skipped unless the author explicitly permits camera-only integration with `swaying_waying_only_camera`. That tag keeps their original motion intact. Cayde's Track Cant remains incompatible; the original Real Track Cant is supported. These compatibility decisions are not bypassed by section metadata.
+Legacy numeric `seatProvider.seats[].group`, `particleSystem.emitters[].child` and `cameraConfig.positions[].group` values count nodes in preorder from the original LOD 0 root at index 0. The adapter resolves each index to a unique node name before adding pivots. An invalid or ambiguous index cancels adaptation. Numeric entries in `cargoEntry.seats` index the seat list and stay unchanged. Keep seat lists dense and use zero-based indices within that list.
+
+Give the camera attachment the same unique name in every LOD. For legacy cameras attached to the first body mesh, the adapter can supply a shared name across mesh variants when all LODs have the same rigid frame, no independent placement or animation, and no conflicting name. Existing named nodes keep their names.
+
+The adapter preserves a custom transformator's own suspension when every active LOD contains a complete set of known animation channels and matching files. It recognises the USRA `sway` and `tender_sway` tilt pivots and the AM415 `am_lift`, `am_pitch` and `am_roll` animations. Use `swaying_waying_only_camera` to permit camera additions while retaining that motion.
+
+Cayde's Track Cant remains incompatible. The original Real Track Cant is supported. Section metadata cannot override these compatibility decisions.

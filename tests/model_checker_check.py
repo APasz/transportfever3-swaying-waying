@@ -100,6 +100,17 @@ class ModelCheckerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("1 opted out", result.stdout)
 
+    def test_preserved_suspension_is_successful_in_strict_mode(self) -> None:
+        animations = ", ".join(
+            f'{channel} = {{type = "FILE_REF", params = {{id = "ani/{channel}.ani"}}}}'
+            for channel in ("am_roll", "am_pitch", "am_lift")
+        )
+        self.model.write_text(MODEL.replace('mesh = "body.msh"', f'mesh = "body.msh", animations = {{{animations}}}'))
+        result = self.run_checker(self.model, "--strict")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("1 author-owned", result.stdout)
+        self.assertIn("0 skipped", result.stdout)
+
     def test_camera_tags_are_classified_in_strict_mode(self) -> None:
         cases = (
             ('"swaying_waying_only_camera"', "1 camera-only"),

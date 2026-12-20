@@ -7,7 +7,7 @@ local targets = {
 }
 local metadata = {
 	seats = { { group = "body" } },
-	seatProvider = { seats = { { group = "body" } } },
+	seatProvider = { seats = { { group = "body" }, {}, {}, {} } },
 	labelList = { labels = { { childId = "body" }, { childId = "" } } },
 	lights = { { meshId = "body" } },
 	lightSourceList = { lights = { { meshId = "body" } } },
@@ -25,6 +25,8 @@ local metadata = {
 		},
 	},
 }
+local placements = references.placements(metadata)
+assert(#placements == 1 and placements[1].target == "body" and placements[1].kind == "placement")
 local bindings = references.collect(metadata)
 assert(references.hasReferences(bindings, targets))
 references.retarget(bindings, targets)
@@ -47,6 +49,22 @@ assert(metadata.transformatorConfig.params.randomGroups[1].locators[2] == "fixed
 assert(metadata.transformatorConfig.params.randomGroups[1].models[1] == "example::/body.mdl")
 assert(metadata.transformatorConfig.params.foreign.locators[1] == "body")
 assert(not references.hasReferences(references.collect(metadata), targets))
+do
+	local cargo = metadata.transportVehicle.compartments[1].loadConfigs[1].cargoEntry
+	local indices = { 0, 3, 1 }
+	cargo.seats = indices
+	references.retarget(references.collect(metadata), targets)
+	assert(cargo.seats == indices and table.concat(indices, ",") == "0,3,1", "cargo seat indices must stay intact")
+	for _, invalid in ipairs({ -1, 4, 1.5, math.huge, 0 / 0, false, "1", { group = "body" } }) do
+		cargo.seats = { 0, invalid }
+		assert(not pcall(references.collect, metadata), "malformed seat indices must be rejected")
+	end
+	for _, invalid in ipairs({ { [2] = 0 }, { [0] = 1 }, { 0, [3] = 1 }, { 0, hidden = 1 }, "0" }) do
+		cargo.seats = invalid
+		assert(not pcall(references.collect, metadata), "cargo seat lists must be dense arrays")
+	end
+	assert(not pcall(references.collect, { seatProvider = { seats = indices } }), "only cargo lists accept indices")
+end
 local labels = references.defaultLabels(metadata)
 assert(#labels == 1 and labels[1] == metadata.labelList.labels[2])
 local root = {}

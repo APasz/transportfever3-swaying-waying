@@ -522,7 +522,11 @@ local function validTransform(value: any): boolean
     return true
 end
 
-local function validateNode(value: any, visiting: {ModelNode: boolean}, validated: {ModelNode: boolean}, names: {string: integer}, depth: integer)
+-- A node in progress is false, a fully checked node is true. Shared subtrees
+-- have no unambiguous positional index, even when their geometry is valid.
+local function validateNode(
+    value: any, checked: {ModelNode: boolean}, names: {string: integer}, depth: integer, order: {ModelNode} | nil
+)
     if type(value) ~= "table" then
         error("Model children must be node tables")
     end
@@ -530,11 +534,13 @@ local function validateNode(value: any, visiting: {ModelNode: boolean}, validate
     if depth > MAX_NODE_DEPTH then
         error("Model hierarchy exceeds the supported depth")
     end
-    if visiting[node] then
-        error("Model hierarchy contains a cycle")
-    end
-    if validated[node] then
+    if checked[node] ~= nil then
+        assert(checked[node], "Model hierarchy contains a cycle")
+        assert(order == nil, "Indexed hierarchy reuses a node in multiple positions")
         return
+    end
+    if order ~= nil then
+        (order as {ModelNode})[#order + 1] = node
     end
     if node.name ~= nil and type(node.name) ~= "string" then
         error("Model node names must be strings")
@@ -557,13 +563,19 @@ local function validateNode(value: any, visiting: {ModelNode: boolean}, validate
         if count == nil then
             error("Model node children must be a dense array")
         end
-        visiting[node] = true
+        checked[node] = false
         for index = 1, count as integer do
-            validateNode((node.children as {ModelNode})[index], visiting, validated, names, depth + 1)
+            validateNode((node.children as {ModelNode})[index], checked, names, depth + 1, order)
         end
-        visiting[node] = nil
     end
-    validated[node] = true
+    checked[node] = true
+end
+
+local function preorder(root: ModelNode): {ModelNode}, {string: integer}
+    local result: {ModelNode} = {}
+    local names: {string: integer} = {}
+    validateNode(root, {}, names, 0, result)
+    return result, names
 end
 
 local function validate(model: any, original: {ModelNode: SwayingWaying.NodeIndex} | nil): {ModelNode: {string: integer}}
@@ -579,7 +591,7 @@ local function validate(model: any, original: {ModelNode: SwayingWaying.NodeInde
         if lod ~= nil and type((lod as DynamicTable).node) == "table" then
             local root = (lod as DynamicTable).node as ModelNode
             local names: {string: integer} = {}
-            validateNode(root, {}, {}, names, 0)
+            validateNode(root, {}, names, 0, nil)
             if original ~= nil then
                 local previous = (original as {ModelNode: SwayingWaying.NodeIndex})[root]
                 assert(previous ~= nil, "Prepared LOD root identity changed")
@@ -597,6 +609,7 @@ end
 
 local module: SwayingWaying.ModelNodes = {
     get = nodeTable,
+    preorder = preorder,
     validate = validate,
     identity = identityTransform,
     transform = transformOf,

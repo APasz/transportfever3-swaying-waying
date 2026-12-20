@@ -88,6 +88,76 @@ end
 equal(cameraConfig.multipleCrewSeats, false, "multiple crew cameras default off")
 equal(cameraConfig.hudEnabled, false, "the development camera HUD defaults off")
 do
+	local function legacyModel(generated)
+		local model = fixture.railModel(nil)
+		model.metadata.railVehicle.config = { axles = { "wheel" } }
+		for i, mesh in ipairs({ "train_body_f", "train_body_e_l1", "train_body_e_l2" }) do
+			model.lods[i] = {
+				visibleTo = ({ 120, 480, 2000 })[i],
+				node = {
+					name = "RootNode",
+					children = {
+						{
+							name = generated and mesh .. "_1" or nil,
+							mesh = mesh .. ".msh",
+							transf = transform(2, 0, 1),
+						},
+						{ name = "wheel", mesh = "wheel.msh" },
+					},
+				},
+			}
+		end
+		local group = generated and "train_body_f_1" or 1
+		model.metadata.cameraConfig.positions = {
+			{ group = group, transf = transform(2, 0, 1), fov = 65, custom = "keep" },
+			{ group = group, transf = transform(-2, 0, 1), fov = 75 },
+		}
+		return model
+	end
+	for _, generated in ipairs({ false, true }) do
+		for _, mode in ipairs({ "Disabled", "Both" }) do
+			local model = legacyModel(generated)
+			local front, rear = table.unpack(model.metadata.cameraConfig.positions)
+			local count = #harness.warnings
+			local cameras =
+				apply(model, mode, true, false, "tests::/legacy_camera_" .. tostring(generated) .. mode .. ".mdl")
+			assert(cameras[1] == front and cameras[2] == rear and front.custom == "keep")
+			assert(type(front.group) == "string" and front.group == rear.group and rear.fov == 75)
+			for i, lod in ipairs(model.lods) do
+				samePose(cameraPose(model, front, i), transform(4, 0, 2), "preserved front view")
+				samePose(cameraPose(model, rear, i), transform(0, 0, 2), "preserved rear view")
+				assert(fixture.childNamed(lod.node, "wheel"))
+				if generated and i > 1 then
+					assert(fixture.descendantNamed(lod.node, "train_body_e_l" .. (i - 1) .. "_1"))
+				end
+			end
+			local pivot = assert(fixture.childNamed(model.lods[1].node, constants.SWAY_NODE))
+			assert(fixture.descendantNamed(pivot, front.group), "the camera follows body motion")
+			assert(count == #harness.warnings, table.concat(harness.warnings, "\n"))
+		end
+	end
+	for name, change in pairs({
+		offset = function(body)
+			body.transf[13] = 3
+		end,
+		animated = function(body)
+			body.animations = { hide = {} }
+		end,
+		other = function(body)
+			body.mesh = "door_l2.msh"
+		end,
+		collision = function(_, root)
+			root.children[3] = { name = "train_body_f_1" }
+		end,
+	}) do
+		local model = legacyModel(true)
+		local root = model.lods[3].node
+		change(root.children[1], root)
+		apply(model, "Disabled", true, false, "tests::/unsafe_camera_" .. name .. ".mdl")
+		assert(not fixture.descendantNamed(model.lods[2].node, "train_body_f_1"), "no partial camera repair")
+	end
+end
+do
 	local model = cameraModel()
 	local custom = model.metadata.metadata
 	equal(#apply(model, "Both"), 2, "camera additions work while the development HUD is off")
@@ -211,18 +281,18 @@ do
 	assert(math.abs(cameraPose(model, cameras[2])[14] - before[14]) > 0.01, "safe cameras still follow body sway")
 end
 
-do
+for _, animation in ipairs({
+	constants.BASE_TILT_ANIMATION,
+	"jr_e353_series_tf3::/vehicle/train/jr_east_e353/ani/tilt_15.ani",
+}) do
 	local model = cameraModel()
 	local cab = fixture.descendantNamed(model.lods[1].node, "cab")
-	cab.animations = { tilt = { type = "FILE_REF", params = { id = constants.BASE_TILT_ANIMATION } } }
+	cab.animations = { tilt = { type = "FILE_REF", params = { id = animation } } }
 	local cameras = apply(model, "Both")
 	local stable = cameraPose(model, cameras[1])
 	cab.transf = transform(2, 1, 0.5, 0.4)
-	samePose(cameraPose(model, cameras[1]), stable, "native tilt does not move the stable camera")
-	assert(
-		math.abs(cameraPose(model, cameras[2])[1] - stable[1]) > 0.01,
-		"safe native tilt remains part of the Sway view"
-	)
+	samePose(cameraPose(model, cameras[1]), stable, "tilt does not move the stable camera")
+	assert(math.abs(cameraPose(model, cameras[2])[1] - stable[1]) > 0.01, "known tilt remains part of the Sway view")
 end
 
 do

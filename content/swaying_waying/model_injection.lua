@@ -219,59 +219,57 @@ local function singleBodyContainer(root, model, placementGroup)
 	return container
 end
 
-local function wrapSingleBodyAttachments(node, bodyName, context, animations, depth, index)
-	if depth > MAX_NODE_DEPTH then
+local function wrapSingleBodyAttachments(bodyName, context, animations, index)
+	local entries = index.names[bodyName]
+	if entries == nil or #entries ~= 1 then
 		return
 	end
-	local children = node.children
-	if children == nil then
-		return
-	end
-	local body = nil
-	for _, child in ipairs(children) do
-		if nodes.name(child, "") == bodyName then
-			body = child
-			break
-		end
-	end
-	if body ~= nil then
-		local bodyTransform = nodes.transform(body)
-		local bodyInverse = nodes.inverse(bodyTransform)
-		if bodyInverse == nil then
-			logger.warnOnce(
-				"attachment-frame:" .. context.model.fileName .. ":" .. bodyName,
-				"Cannot align body attachments to a singular or invalid transform on " .. context.model.fileName
-			)
-
-			return
-		end
-		for _, child in ipairs(children) do
-			if child ~= body and index.rigid[child] == true then
-				local attachment = child
-				local transform = nodes.transform(attachment)
-				local inverse = nodes.inverse(transform)
-				if inverse ~= nil then
-					local frame = {
-						fromBody = nodes.multiply(inverse, bodyTransform),
-						toBody = nodes.multiply(bodyInverse, transform),
-					}
-					local wrapped = nodes.wrap(attachment, context, false, animations, frame)
-					if wrapped ~= nil then
-						context.model.references.attachments[nodes.name(attachment, "")] = (wrapped).contentName
-					end
-				else
-					logger.warnOnce(
-						"attachment-frame:" .. context.model.fileName .. ":" .. nodes.name(attachment, ""),
-						"Cannot align a body attachment with a singular or invalid transform on "
-							.. context.model.fileName
-					)
-				end
+	local body = entries[1]
+	if context.model.skinnedPlacements and body.children ~= nil then
+		for _, child in ipairs(body.children) do
+			if not index.rigid[child] then
+				context.fixedBranches[child] = true
 			end
 		end
+	end
+	local parent = index.parents[body]
+	if parent == nil then
 		return
 	end
-	for _, child in ipairs(children) do
-		wrapSingleBodyAttachments(child, bodyName, context, animations, depth + 1, index)
+	local children = (parent).children
+	if #children == 1 then
+		return
+	end
+	local bodyTransform = nodes.transform(body)
+	local bodyInverse = nodes.inverse(bodyTransform)
+	if bodyInverse == nil then
+		logger.warnOnce(
+			"attachment-frame:" .. context.model.fileName .. ":" .. bodyName,
+			"Cannot align body attachments to a singular or invalid transform on " .. context.model.fileName
+		)
+
+		return
+	end
+	for _, attachment in ipairs(children) do
+		if attachment ~= body and index.rigid[attachment] and index.swayable[attachment] then
+			local transform = nodes.transform(attachment)
+			local inverse = nodes.inverse(transform)
+			if inverse ~= nil then
+				local frame = {
+					fromBody = nodes.multiply(inverse, bodyTransform),
+					toBody = nodes.multiply(bodyInverse, transform),
+				}
+				local wrapped = nodes.wrap(attachment, context, false, animations, frame)
+				if wrapped ~= nil then
+					context.model.references.attachments[nodes.name(attachment, "")] = (wrapped).contentName
+				end
+			else
+				logger.warnOnce(
+					"attachment-frame:" .. context.model.fileName .. ":" .. nodes.name(attachment, ""),
+					"Cannot align a body attachment with a singular or invalid transform on " .. context.model.fileName
+				)
+			end
+		end
 	end
 end
 
@@ -309,7 +307,7 @@ local function wrapAutomaticLod(root, model, singlePlacementGroup, stableTargets
 	if stableTargets ~= nil then
 		local bodyName = onlyGroup(stableTargets)
 		if bodyName ~= nil then
-			wrapSingleBodyAttachments(root, bodyName, context, animations, 0, model.indices[root])
+			wrapSingleBodyAttachments(bodyName, context, animations, model.indices[root])
 		end
 		indexFixedPlacementBranches(model.placementGroups, stableTargets, context.fixedBranches, model.indices[root])
 
@@ -317,8 +315,12 @@ local function wrapAutomaticLod(root, model, singlePlacementGroup, stableTargets
 	end
 	local wrappedCount = 0
 	if singlePlacementGroup ~= nil then
-		local container = singleBodyContainer(root, model, singlePlacementGroup)
-		local isRoot = container == root
+		local body = model.fixedAxleBodies ~= nil and (model.fixedAxleBodies)[root] or nil
+		local container = body or singleBodyContainer(root, model, singlePlacementGroup)
+		if body ~= nil then
+			wrapSingleBodyAttachments(nodes.name(container, ""), context, animations, model.indices[root])
+		end
+		local isRoot = container == root or body ~= nil
 		local wrapped = nodes.wrap(container, context, isRoot, animations, nil)
 		if wrapped ~= nil then
 			recordBodyGroup(bodyGroups, nodes.name(container, ""))
@@ -480,6 +482,7 @@ local function addSwayNodes(
 		axleNames = names,
 		emissionGroups = emissionGroups,
 		placementGroups = targets,
+		skinnedPlacements = false,
 		pivot = pivotHeight(modelTable),
 		references = referenceTargets,
 		wrappers = nodes.registry(indices),
@@ -504,46 +507,33 @@ local function addSwayNodes(
 	local pivot = diagnostics.pivot
 	local singlePlacementGroup = onlyGroup(targets)
 	local automaticBodyTargets = nil
-	local placementBodyTargets = nil
-	if sectionMode == "shared" then
-		local skinnedPlacements
-		automaticBodyTargets, skinnedPlacements =
-			analysis.tiltingBodyWithSkinnedPlacements(activeRoots, targets, diagnostics.indices)
-		if skinnedPlacements and automaticBodyTargets == nil then
-			reports.skipped(
-				diagnostics,
-				lods,
-				activeCount,
-				"tilting body for skinned placements could not be identified"
-			)
-			return empty
-		end
-	end
-	if sectionMode == "shared" and automaticBodyTargets == nil then
-		placementBodyTargets = placementBodyTargetsByLod(activeRoots, names, targets, diagnostics.indices)
-
-		if placementBodyTargets ~= nil then
-			local inferredSections =
-				automaticSections(fileName, activeRoots, (placementBodyTargets)[1], placement, diagnostics.indices)
-
-			if inferredSections ~= nil then
-				sections = inferredSections
-				sectionMode = "inferred"
+	if sectionMode == "shared" and next(targets) ~= nil then
+		automaticBodyTargets, diagnostics.skinnedPlacements =
+			analysis.bodyWithSkinnedPlacements(activeRoots, targets, indices, names)
+		if diagnostics.skinnedPlacements then
+			if automaticBodyTargets == nil then
+				reports.skipped(diagnostics, lods, activeCount, "no consistent body for skinned placements")
+				return empty
 			end
-		end
-	end
-	if
-		automaticBodyTargets == nil
-		and sectionMode == "shared"
-		and next(targets) ~= nil
-		and singlePlacementGroup == nil
-	then
-		local inferredTargets = placementBodyTargets or bodyTargetsByLod(activeRoots, names, diagnostics.indices)
-		if inferredTargets ~= nil then
-			automaticBodyTargets = inferredTargets
-		else
-			reports.skipped(diagnostics, lods, activeCount, "body groups could not be identified")
-			return empty
+		elseif singlePlacementGroup == ROOT_NODE_NAME then
+			diagnostics.fixedAxleBodies = analysis.fixedAxleBodies(activeRoots, indices, names)
+		elseif singlePlacementGroup == nil then
+			local placed = placementBodyTargetsByLod(activeRoots, targets, indices)
+			if placed == nil then
+				automaticBodyTargets = bodyTargetsByLod(activeRoots, names, indices)
+				if automaticBodyTargets == nil then
+					reports.skipped(diagnostics, lods, activeCount, "body groups could not be identified")
+					return empty
+				end
+			else
+				local inferred = automaticSections(fileName, activeRoots, (placed)[1], placement, indices)
+				if inferred ~= nil then
+					sections = inferred
+					sectionMode = "inferred"
+				else
+					automaticBodyTargets = placed
+				end
+			end
 		end
 	end
 	local automaticAnimations = bindings.get(0, secondaryMotionEnabled)

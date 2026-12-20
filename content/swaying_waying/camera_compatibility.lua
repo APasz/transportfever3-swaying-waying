@@ -149,16 +149,20 @@ local function repairRoots(model)
 		local parent = repaired[root]
 		if parent == nil then
 			local animated = root.animations ~= nil and next(root.animations) ~= nil
-			assert(not animated or (identityFrame and not implicit), "Cannot safely rebase an animated camera root")
-			assert(
-				not implicit or samePose(nodes.transform(root), frame),
-				"Cannot preserve implicit camera frames across LODs"
-			)
-
-			if not identityFrame then
-				root.transf = nodes.multiply(inverse, nodes.transform(root))
+			if not animated and root.name == nil and samePose(nodes.transform(root), frame) then
+				root.name = ROOT_NODE
+				parent = root
+			else
+				assert(not animated or (identityFrame and not implicit), "Cannot safely rebase an animated camera root")
+				assert(
+					not implicit or samePose(nodes.transform(root), frame),
+					"Cannot preserve implicit camera frames across LODs"
+				)
+				if not identityFrame then
+					root.transf = nodes.multiply(inverse, nodes.transform(root))
+				end
+				parent = { name = ROOT_NODE, transf = frame, children = { root } }
 			end
-			parent = { name = ROOT_NODE, transf = frame, children = { root } }
 			repaired[root] = parent
 		end
 		lod.node = parent

@@ -6,7 +6,7 @@ local policy = ug_require("apasz_swaying_waying::/swaying_waying/model_policy.lu
 local authorOptions = policy.options
 local carrierOf = policy.carrier
 local vehicleMotionSettings = policy.vehicleSettings
-local hasAuthoredSwayAnimations = policy.authoredSway
+local transformatorName = policy.transformatorName
 local compatibility = ug_require("apasz_swaying_waying::/swaying_waying/model_compatibility.lua") as SwayingWaying.ModelCompatibility
 local wrapperFor, defaultTransformator = compatibility.wrapperFor, compatibility.defaultFor
 local validation = ug_require("apasz_swaying_waying::/swaying_waying/values.lua") as SwayingWaying.Values
@@ -15,6 +15,7 @@ local constants = ug_require("apasz_swaying_waying::/swaying_waying/constants.lu
 local logger = ug_require("apasz_swaying_waying::/swaying_waying/logger.lua") as SwayingWaying.Logger
 local transaction = ug_require("apasz_swaying_waying::/swaying_waying/model_transaction.lua") as SwayingWaying.ModelTransaction
 local nodes = ug_require("apasz_swaying_waying::/swaying_waying/model_nodes.lua") as SwayingWaying.ModelNodes
+local references = ug_require("apasz_swaying_waying::/swaying_waying/model_references.lua") as SwayingWaying.ModelReferences
 local cameras = ug_require("apasz_swaying_waying::/swaying_waying/model_cameras.lua") as SwayingWaying.ModelCameras
 local cameraCompatibility = ug_require("apasz_swaying_waying::/swaying_waying/camera_compatibility.lua") as SwayingWaying.CameraCompatibility
 local type DynamicTable = SwayingWaying.RawTable
@@ -28,20 +29,6 @@ local OWN_TRANSFORMATORS: {string: boolean} = {
     [constants.ANY_TRANSFORMATOR] = true,
 }
 local DEFAULT_LOAD_OPTIONS: SwayingWaying.ModelLoadOptions = { swayEnabled = true, cameraMode = "Disabled" }
-local function canOwnSwayChannels(name: any): boolean
-    return type(name) == "string" and not compatibility.isDirect(name)
-end
-
-local function transformatorName(config: DynamicTable | nil): any
-    if config == nil then
-        return nil
-    end
-    local transformator = dynamicTable((config as DynamicTable).transformator)
-    if transformator == nil then
-        return nil
-    end
-    return (transformator as DynamicTable).name
-end
 
 local function captureCameras(fileName: string, model: DynamicTable, mode: SwayingWaying.CameraMode,
     extra: boolean | nil): SwayingWaying.CameraPlan | nil
@@ -130,17 +117,12 @@ local function prepareModel(
 
     local transformatorConfig = dynamicTable(metadata.transformatorConfig)
     local currentName = transformatorName(transformatorConfig)
-    if type(currentName) == "string"
-        and OWN_TRANSFORMATORS[currentName as string]
-    then
+    if currentName ~= nil and OWN_TRANSFORMATORS[currentName as string] then
         return model
     end
 
-    -- Paired legacy channels belong to the model's custom transformator.
     -- Authors may explicitly allow camera additions without adopting our motion.
-    if presentVehicleSettings.swayEnabled and canOwnSwayChannels(currentName)
-        and hasAuthoredSwayAnimations(modelTable, transformatorConfig)
-    then
+    if presentVehicleSettings.swayEnabled and policy.authoredSway(modelTable, transformatorConfig) then
         logger.info(fileName .. ": sway skipped (author-owned sway)")
         return model
     end
@@ -156,36 +138,36 @@ local function prepareModel(
             return changed
         end
         local draftMetadata = draftTable.metadata as DynamicTable
-        local draftTransformatorConfig: DynamicTable | nil = nil
-        local draftName: any = nil
         -- Its own modifier intentionally skips custom transformators. Calling its
         -- idempotent adapter first keeps the particle wrapper in either mod order.
         if swayEnabled then
             compatibility.prepare(fileName, draft)
         end
-        nodes.validate(draft)
+        local counts = nodes.validate(draft)
+        local anchorsChanged = cameras.repairBodyAnchor(fileName, draftTable, counts)
+        references.resolveIndexed(draftTable)
         local cameraCompatibilityReady, cameraCompatibilityChanged = cameraCompatibility.prepare(
             fileName, draftTable, cameraMode ~= "Disabled")
         local cameraPlan: SwayingWaying.CameraPlan | nil = nil
         if cameraMode ~= "Disabled" then
             cameraPlan = captureCameras(fileName, draftTable, cameraMode, loadConfig.extraCameras)
         end
-        draftTransformatorConfig = dynamicTable(draftMetadata.transformatorConfig)
-        draftName = transformatorName(draftTransformatorConfig)
+        local draftTransformatorConfig = dynamicTable(draftMetadata.transformatorConfig)
+        local draftName = transformatorName(draftTransformatorConfig)
 
         if not swayEnabled then
             if cameraPlan == nil then
-                return finish(cameraCompatibilityChanged)
+                return finish(anchorsChanged or cameraCompatibilityChanged)
             end
             local added, updated = applyCameras(fileName, draftTable, cameraPlan as SwayingWaying.CameraPlan, {}, nil)
             if not updated then
-                return finish(cameraCompatibilityChanged)
+                return finish(anchorsChanged or cameraCompatibilityChanged)
             end
             if cameraCompatibilityReady then
                 cameraCompatibility.refresh(fileName, draftTable, added)
             end
             local params = draftTransformatorConfig ~= nil and dynamicTable((draftTransformatorConfig as DynamicTable).params) or nil
-            if #added.positions > 0 and type(draftName) == "string" and params ~= nil then
+            if #added.positions > 0 and draftName ~= nil and params ~= nil then
                 compatibility.refresh(fileName, draftTable, draftName as string, params as DynamicTable)
             end
             return finish(true)
@@ -193,7 +175,7 @@ local function prepareModel(
 
         local swayOptions = options as AuthorOptions
         local originalName: string
-        if type(draftName) == "string" and draftName ~= "" then
+        if draftName ~= nil and draftName ~= "" then
             originalName = draftName as string
         else
             originalName = defaultTransformator(presentCarrier)

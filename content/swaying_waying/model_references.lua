@@ -8,9 +8,76 @@ end
 local assert = _tl_compat and _tl_compat.assert or assert
 local ipairs = _tl_compat and _tl_compat.ipairs or ipairs
 local pairs = _tl_compat and _tl_compat.pairs or pairs
+local nodes = ug_require("apasz_swaying_waying::/swaying_waying/model_nodes.lua")
 local validation = ug_require("apasz_swaying_waying::/swaying_waying/values.lua")
 
 local MAX_PLACEMENT_DEPTH = 8
+
+local EMPTY_ENTRIES = {}
+
+local function seatEntries(metadata)
+	local provider = validation.asTable(metadata.seatProvider) or validation.asTable(metadata.transportVehicle)
+	local entries = provider ~= nil and (provider).seats or metadata.seats
+	return validation.asArray(entries) or EMPTY_ENTRIES
+end
+
+local function emitters(metadata)
+	local particles = validation.asTable(metadata.particleSystem)
+	if particles == nil then
+		return EMPTY_ENTRIES
+	end
+	return validation.asArray((particles).emitters) or EMPTY_ENTRIES
+end
+
+local function cameras(metadata)
+	local config = validation.asTable(metadata.cameraConfig)
+	if config == nil then
+		return EMPTY_ENTRIES
+	end
+	return validation.asArray((config).positions) or EMPTY_ENTRIES
+end
+
+local SEATS = { entries = seatEntries, field = "group" }
+local EMITTERS = { entries = emitters, field = "child" }
+local CAMERAS = { entries = cameras, field = "group" }
+local INDEXED_ATTACHMENTS = { SEATS, EMITTERS, CAMERAS }
+
+local function originalNodes(model)
+	local lods = validation.asArray(model.lods)
+	local lod = lods ~= nil and validation.asTable((lods)[1]) or nil
+	local root = lod ~= nil and nodes.get((lod).node) or nil
+	assert(root ~= nil, "Indexed attachment needs LOD 0")
+	return nodes.preorder(root)
+end
+
+local function resolveIndexed(model)
+	local tree
+	local names
+	for _, spec in ipairs(INDEXED_ATTACHMENTS) do
+		local entries = spec.entries(model.metadata)
+		if spec ~= CAMERAS and entries ~= EMPTY_ENTRIES and validation.arraySize(entries) == nil then
+			error("Attachments for " .. spec.field .. " must be a dense array")
+		end
+		for _, entry in ipairs(entries) do
+			local index = type(entry) == "table" and (entry)[spec.field] or nil
+			if type(index) == "number" then
+				assert(validation.nonnegativeInteger(index), "Attachment index must be a nonnegative integer")
+				if tree == nil then
+					tree, names = originalNodes(model)
+				end
+				local target = (tree)[index + 1]
+				if target == nil then
+					error("Attachment index out of range: " .. tostring(index))
+				end
+				local name = nodes.name(target, "")
+				if name == "" or (names)[name] ~= 1 then
+					error("Indexed attachment needs a unique node name: " .. name)
+				end
+				(entry)[spec.field] = name
+			end
+		end
+	end
+end
 
 local function bind(owner, field, kind, bindings)
 	local target = owner[field]
@@ -89,6 +156,23 @@ local function arrayReferences(value, field, kind, bindings)
 	end
 end
 
+local function cargoSeatReferences(value, bindings, seatCount)
+	if value == nil then
+		return
+	end
+	local seats = validation.asArray(value)
+	assert(seats ~= nil and validation.arraySize(seats) ~= nil, "Cargo seats must be a dense array")
+
+	if type((seats)[1]) == "table" then
+		arrayReferences(seats, "group", "attachment", bindings)
+		return
+	end
+	for _, index in ipairs(seats) do
+		assert(validation.nonnegativeInteger(index), "Cargo seat indices must be nonnegative integers")
+		assert(index < seatCount, "Cargo seat index out of range")
+	end
+end
+
 local function placements(value, bindings, depth)
 	local fields = validation.asTable(value)
 	if fields == nil then
@@ -106,16 +190,28 @@ local function placements(value, bindings, depth)
 	end
 end
 
-local function collect(metadata)
+local function collectPlacements(metadata)
 	local bindings = {}
+	local rail = validation.asTable(metadata.railVehicle)
+	local config = rail ~= nil and validation.asTable((rail).config) or nil
+	if config ~= nil then
+		placements((config).fakeBogies, bindings, 0)
+	end
+	return bindings
+end
+
+local function collect(metadata)
+	local bindings = collectPlacements(metadata)
 	emissionReferences(metadata, bindings)
-	arrayReferences(metadata.seats, "group", "attachment", bindings)
 	arrayReferences(metadata.lights, "meshId", "mesh", bindings)
 	arrayReferences(metadata.lightSources, "meshId", "mesh", bindings)
-	local seats = validation.asTable(metadata.seatProvider)
-	if seats ~= nil then
-		arrayReferences((seats).seats, "group", "attachment", bindings)
+
+	local seats = seatEntries(metadata)
+	if metadata.seats ~= seats then
+		arrayReferences(metadata.seats, SEATS.field, "attachment", bindings)
 	end
+	arrayReferences(seats, SEATS.field, "attachment", bindings)
+	arrayReferences(emitters(metadata), EMITTERS.field, "attachment", bindings)
 	local lights = validation.asTable(metadata.lightSourceList)
 	if lights ~= nil then
 		arrayReferences((lights).lights, "meshId", "mesh", bindings)
@@ -123,15 +219,6 @@ local function collect(metadata)
 	local labels = validation.asTable(metadata.labelList)
 	if labels ~= nil then
 		arrayReferences((labels).labels, "childId", "attachment", bindings)
-	end
-	local particles = validation.asTable(metadata.particleSystem)
-	if particles ~= nil then
-		arrayReferences((particles).emitters, "child", "attachment", bindings)
-	end
-	local rail = validation.asTable(metadata.railVehicle)
-	local config = rail ~= nil and validation.asTable((rail).config) or nil
-	if config ~= nil then
-		placements((config).fakeBogies, bindings, 0)
 	end
 	local indicator = validation.asTable(metadata.loadIndicator)
 	if indicator ~= nil then
@@ -159,7 +246,7 @@ local function collect(metadata)
 				local loadFields = validation.asTable(loadConfig)
 				local cargo = loadFields ~= nil and validation.asTable((loadFields).cargoEntry) or nil
 				if cargo ~= nil then
-					arrayReferences((cargo).seats, "group", "attachment", bindings)
+					cargoSeatReferences((cargo).seats, bindings, #seats)
 				end
 			end
 		end
@@ -220,6 +307,9 @@ local function defaultLabels(metadata)
 end
 
 local module = {
+	seats = seatEntries,
+	resolveIndexed = resolveIndexed,
+	placements = collectPlacements,
 	collect = collect,
 	hasReferences = hasReferences,
 	retarget = retarget,

@@ -171,6 +171,178 @@ assert(
 	"empty native placement placeholders remain unchanged"
 )
 local fixture = dofile("tests/support/model_fixture.lua")
+do
+	local constants = harness.require("apasz_swaying_waying::/swaying_waying/constants.lua")
+	local visuals = dofile("tests/support/model_visuals.lua")
+	local function locomotive()
+		local model = models.rail({ 100, 250, 800, 1700 })
+		model.metadata.swayingWaying.skipFromLod = 3
+		model.metadata.railVehicle.config = {
+			axles = { "front", "rear" },
+			fakeBogies = { { group = "RootNode", position = 1 }, { group = "RootNode", position = -1 } },
+		}
+		model.metadata.particleSystem = { emitters = { { child = "RootNode" } } }
+		for i, lod in ipairs(model.lods) do
+			local children = { { name = "shell", mesh = "shell.msh" } }
+			if i <= 2 then
+				children[2] = { name = "front", mesh = "front.msh" }
+				children[3] = { name = "rear", mesh = "rear.msh" }
+			end
+			lod.node.mesh = nil
+			lod.node.children = { { name = "frame" .. i, transf = fixture.identity(), children = children } }
+		end
+		model.lods[1].node.children[2] = { name = "windows", mesh = "glass.msh" }
+		return model
+	end
+	local model = locomotive()
+	local original = visuals.snapshot(model)
+	modifier.modify("tests::/split_fittings.mdl", model, config)
+	visuals.validate(original, visuals.snapshot(model), "split fittings")
+	local target = model.metadata.seats[1].group
+	assert(target == constants.SWAY_CONTENT_NODE and model.metadata.particleSystem.emitters[1].child == target)
+	for i, lod in ipairs(model.lods) do
+		local pivot = assert(fixture.descendantNamed(lod.node, constants.SWAY_NODE))
+		assert(fixture.descendantNamed(pivot, target) and fixture.descendantNamed(pivot, "shell"))
+		assert((pivot.animations ~= nil) == (i <= 3), "inactive anchors must remain neutral")
+		if i <= 2 then
+			local frame = fixture.childNamed(lod.node, "frame" .. i)
+			assert(fixture.childNamed(frame, "front") and fixture.childNamed(frame, "rear"))
+		end
+	end
+	local windows = fixture.childNamed(model.lods[1].node, "windows")
+	assert(fixture.childNamed(windows, constants.SWAY_NODE .. "_windows"), "separate glass shares the body pivot")
+	local shifted = locomotive()
+	shifted.lods[2].node.children[1].transf[13] = 1
+	modifier.modify("tests::/shifted_frame.mdl", shifted, config)
+	assert(not shifted.metadata.transformatorConfig.params, "offset frames cannot share the root attachment")
+end
+
+local function bogie(index, wheel)
+	return {
+		name = "bogie" .. index,
+		children = { { name = "frame" .. index, mesh = "frame.msh" }, { name = wheel, mesh = "wheel.msh" } },
+	}
+end
+
+do
+	local constants = harness.require("apasz_swaying_waying::/swaying_waying/constants.lua")
+	local visuals = dofile("tests/support/model_visuals.lua")
+	local child, descendant = fixture.childNamed, fixture.descendantNamed
+	local activeCount = 2
+	local function carriage(layout)
+		local model = models.rail({ 100, 400, 1600 })
+		local containerName = layout.wrapper or layout.root
+		local wheel = layout.secondWheel or "wheel2"
+		local placements = {}
+		model.metadata.swayingWaying.skipFromLod = activeCount
+		model.metadata.railVehicle.config = { axles = { "wheel1", wheel }, fakeBogies = placements }
+		model.metadata.seatProvider = { seats = { { group = containerName } } }
+		for index, lod in ipairs(model.lods) do
+			local root = lod.node
+			root.name, root.mesh = layout.root, nil
+			local container = root
+			if layout.wrapper then
+				container = { name = containerName, animations = { devers_roll = {} } }
+				root.children = { container }
+			end
+			local body = { name = "shell", mesh = "shell.msh" }
+			local children = { layout.grouped and { name = "body", children = { body } } or body }
+			container.children = children
+			local entries = {}
+			placements[index] = entries
+			if layout.placementFrom and index >= layout.placementFrom then
+				entries[1] = { group = containerName, position = 7 }
+				entries[2] = { group = containerName, position = -7 }
+			end
+			if index <= activeCount then
+				for _, name in ipairs({ "interior", "door", "light" }) do
+					children[#children + 1] = { name = name, mesh = name .. ".msh" }
+				end
+				child(container, "door").animations = { open_all_doors = {} }
+				children[#children + 1] = bogie(1, "wheel1")
+				children[#children + 1] = bogie(2, wheel)
+				local bones = {}
+				children[#children + 1] = { name = "gangway", skin = "gangway.msh", children = bones }
+				for _, name in ipairs(layout.bones and layout.bones[index] or { "own", "peer" }) do
+					bones[#bones + 1] = { name = name }
+					entries[#entries + 1] = { group = name, position = 7 }
+				end
+			end
+		end
+		return model
+	end
+
+	for _, layout in ipairs({
+		{ name = "mariyung", root = "RootNode", placementFrom = 1 },
+		{ name = "cant", root = "RootNode", placementFrom = 1, wrapper = "devers_roulis" },
+		{ name = "e2", root = "RootNode", placementFrom = 3, secondWheel = "wheel1" },
+		{ name = "e7", root = "vehicle", grouped = true, bones = { { "own0", "peer0" }, { "own1", "peer1" } } },
+		{ name = "e657", root = "root", bones = { { "own", "peer", "jumper" }, { "own", "peer" } } },
+	}) do
+		local model = carriage(layout)
+		local resource = "tests::/skinned_" .. layout.name .. ".mdl"
+		local original = visuals.snapshot(model)
+		local containerName = model.metadata.seatProvider.seats[1].group
+		local warningCount = #harness.warnings
+		modifier.modify(resource, model, config)
+		visuals.validate(original, visuals.snapshot(model), resource)
+		assert(#harness.warnings == warningCount, resource)
+		local anchor = model.metadata.seatProvider.seats[1].group
+		assert(anchor ~= containerName, resource .. " passengers must follow the body")
+		local suffix = layout.wrapper and "_" .. layout.wrapper or ""
+		for index, lod in ipairs(model.lods) do
+			local container = assert(descendant(lod.node, containerName))
+			local pivot = assert(child(container, constants.SWAY_NODE .. suffix))
+			local content = assert(descendant(pivot, anchor))
+			if index <= activeCount then
+				assert(pivot.animations[constants.HEAVE_ANIMATION])
+				assert(descendant(pivot, constants.PITCH_NODE .. suffix).animations[constants.PITCH_ANIMATION])
+				assert(descendant(pivot, constants.ROLL_NODE .. suffix).animations[constants.SWAY_ANIMATION])
+				for _, name in ipairs({ "shell", "interior", "door", "light" }) do
+					assert(descendant(content, name), resource .. " missing moving " .. name)
+				end
+				assert(child(content, "door").animations.open_all_doors)
+				for _, name in ipairs({ "bogie1", "bogie2", "gangway" }) do
+					local fixed = assert(child(container, name))
+					assert(not descendant(fixed, constants.SWAY_NODE .. "_" .. name))
+				end
+			else
+				assert(pivot.animations == nil, "distant passenger anchor must stay neutral")
+			end
+			for _, placement in ipairs(model.metadata.railVehicle.config.fakeBogies[index]) do
+				assert(placement.group == containerName or descendant(child(container, "gangway"), placement.group))
+			end
+		end
+	end
+
+	for _, lod in ipairs({ 1, 2 }) do
+		local inconsistent = carriage({ root = "RootNode", placementFrom = 1 })
+		local rear = child(inconsistent.lods[lod].node, "bogie2")
+		rear.children = { { name = "nested", children = rear.children } }
+		modifier.modify("tests::/inconsistent_bogies_" .. lod .. ".mdl", inconsistent, config)
+		assert(not inconsistent.metadata.transformatorConfig.params, "rig mismatch must be independent of LOD order")
+		assert(child(inconsistent.lods[1].node, "shell"), "the first LOD remains unchanged")
+	end
+
+	local grouped = carriage({ root = "vehicle", grouped = true })
+	for index = 1, activeCount do
+		local root = grouped.lods[index].node
+		local body = child(root, "body")
+		body.children[2] = { name = "locator" }
+		root.children = {
+			body,
+			child(root, "bogie1"),
+			child(root, "bogie2"),
+			child(root, "gangway"),
+			{ name = "rearGangway", skin = "rear.msh", children = { { name = "bone" } } },
+		}
+	end
+	modifier.modify("tests::/grouped_with_locator.mdl", grouped, config)
+	local root = grouped.lods[1].node
+	assert(descendant(assert(child(root, constants.SWAY_NODE)), "shell"), "empty locators keep the body rigid")
+	assert(child(root, "rearGangway"), "a second skinned connector stays outside the pivot")
+end
+
 for _, peerCount in ipairs({ 1, 2 }) do
 	local model = models.rail({ 30, 425, 2000 })
 	model.metadata.swayingWaying.skipFromLod = 2
@@ -179,14 +351,8 @@ for _, peerCount in ipairs({ 1, 2 }) do
 		lod.node.mesh = nil
 		lod.node.children = {
 			{ name = "body_tilt", animations = { tilt = {} }, children = { { name = "body", mesh = "body.msh" } } },
-			{
-				name = "bogie1",
-				children = { { name = "frame1", mesh = "frame.msh" }, { name = "wheel1", mesh = "wheel.msh" } },
-			},
-			{
-				name = "bogie2",
-				children = { { name = "frame2", mesh = "frame.msh" }, { name = "wheel2", mesh = "wheel.msh" } },
-			},
+			bogie(1, "wheel1"),
+			bogie(2, "wheel2"),
 		}
 		model.metadata.railVehicle.config.fakeBogies[index] = {}
 		for peer = 1, peerCount do
@@ -229,7 +395,7 @@ do
 	local lods = { { node = root } }
 	local placements = { peer = true }
 	local function classify()
-		return analysis.tiltingBodyWithSkinnedPlacements({ root }, placements, analysis.index(lods, {}, placements))
+		return analysis.bodyWithSkinnedPlacements({ root }, placements, analysis.index(lods, {}, placements), {})
 	end
 	local targets, recognized = classify()
 	assert(recognized and targets[1].body, "a unique rigid tilting body is selected")
@@ -245,7 +411,7 @@ do
 	local roots = { root, otherRoot }
 	local inconsistentLods = { { node = root }, { node = otherRoot } }
 	targets, recognized =
-		analysis.tiltingBodyWithSkinnedPlacements(roots, placements, analysis.index(inconsistentLods, {}, placements))
+		analysis.bodyWithSkinnedPlacements(roots, placements, analysis.index(inconsistentLods, {}, placements), {})
 	assert(recognized and targets == nil, "missing peer bones in another active LOD are rejected")
 end
 for _, activeCount in ipairs({ 2, 3 }) do

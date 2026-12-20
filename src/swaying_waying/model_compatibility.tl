@@ -49,18 +49,6 @@ local record ValveGearBuilder
     buildLodTables: function({any}, {string: string}, integer): {ValveGearLod}
 end
 
-local function indexedNodes(root: ModelNode): {ModelNode}
-    local result: {ModelNode} = {}
-    local function visit(node: ModelNode)
-        result[#result + 1] = node
-        for _, child in ipairs(node.children or {}) do
-            visit(child)
-        end
-    end
-    visit(root)
-    return result
-end
-
 local function valveGear(fileName: string, model: DynamicTable): DynamicTable | nil
     if fileName:sub(1, #PRR_NAMESPACE) ~= PRR_NAMESPACE then
         return nil
@@ -77,16 +65,18 @@ local function valveGear(fileName: string, model: DynamicTable): DynamicTable | 
     return gear
 end
 
-local function validateLodCache(model: DynamicTable, value: any): {ValveGearLod}
+local function validateLodCache(model: DynamicTable, value: any): {ValveGearLod}, {{ModelNode}}
     local lods = model.lods as {DynamicTable}
     local cached = dynamicArray(value)
     assert(cached ~= nil and validation.arraySize(cached as DynamicTable) ~= nil,
         "Invalid PRR valve-gear LOD cache")
+    local trees: {{ModelNode}} = {}
     for index, entryValue in ipairs(cached as {any}) do
         local entry = dynamicTable(entryValue)
         assert(entry ~= nil, "Invalid PRR valve-gear LOD entry")
         assert(lods[index] ~= nil, "PRR valve-gear cache references a missing LOD")
-        local tree = indexedNodes(lods[index].node as ModelNode)
+        local tree = nodes.preorder(lods[index].node as ModelNode)
+        trees[index] = tree
         assert((entry as DynamicTable).count == #tree, "PRR valve-gear node count does not match the prepared hierarchy")
         local parts = dynamicTable((entry as DynamicTable).parts)
         assert(parts ~= nil, "Invalid PRR valve-gear part cache")
@@ -94,11 +84,11 @@ local function validateLodCache(model: DynamicTable, value: any): {ValveGearLod}
             local part = dynamicTable(partValue)
             assert(type(key) == "string" and part ~= nil, "Invalid PRR valve-gear part cache")
             local order = (part as DynamicTable).index
-            assert(validation.nonnegative(order) and (order as number) % 1 == 0
+            assert(validation.nonnegativeInteger(order)
                 and tree[(order as integer) + 1] ~= nil, "Invalid PRR valve-gear node index")
         end
     end
-    return cached as {ValveGearLod}
+    return cached as {ValveGearLod}, trees
 end
 
 local function validateIndexedParts(fileName: string, model: DynamicTable)
@@ -114,12 +104,11 @@ local function captureIndexedParts(fileName: string, model: DynamicTable): funct
     if gear == nil then
         return nil
     end
-    nodes.validate(model)
-    local cached = validateLodCache(model, (gear as DynamicTable).lods)
+    local cached, trees = validateLodCache(model, (gear as DynamicTable).lods)
     local names: {string: string} = {}
     local targets: {{string: ModelNode}} = {}
     for index, entry in ipairs(cached) do
-        local tree = indexedNodes((model.lods as {DynamicTable})[index].node as ModelNode)
+        local tree = trees[index]
         targets[index] = {}
         for key, part in pairs(entry.parts) do
             local target = tree[part.index + 1]
@@ -134,10 +123,10 @@ local function captureIndexedParts(fileName: string, model: DynamicTable): funct
     assert(type(builder) == "table" and type(builder.buildLodTables) == "function",
         "PRR valve-gear hierarchy adapter is unavailable")
     return function(prepared: DynamicTable)
-        local refreshed = validateLodCache(prepared, builder.buildLodTables(prepared.lods as {any}, names, #cached))
+        local refreshed, preparedTrees = validateLodCache(prepared, builder.buildLodTables(prepared.lods as {any}, names, #cached))
         assert(#refreshed == #cached, "PRR valve-gear adapter changed the active LOD count")
         for index, original in ipairs(cached) do
-            local tree = indexedNodes((prepared.lods as {DynamicTable})[index].node as ModelNode)
+            local tree = preparedTrees[index]
             for key in pairs(original.parts) do
                 local part = refreshed[index].parts[key]
                 assert(part ~= nil and tree[part.index + 1] == targets[index][key],

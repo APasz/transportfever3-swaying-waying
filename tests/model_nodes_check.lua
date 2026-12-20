@@ -31,6 +31,11 @@ end
 local shared = { name = "shared", authorData = { retained = true } }
 validate({ children = { shared, shared } })
 assert(shared.authorData.retained, "validation preserves opaque author data")
+assert(not pcall(nodes.preorder, { children = { shared, shared } }), "shared nodes cannot be indexed uniquely")
+assert(not pcall(nodes.preorder, cyclic), "indexed lookups reject cycles")
+local root = { name = "root", children = { { name = "branch", children = { shared } }, { name = "branch" } } }
+local order, counts = nodes.preorder(root)
+assert(order[1] == root and order[3] == shared and counts.branch == 2 and counts.shared == 1)
 local identity = nodes.transform(nil)
 assert(#identity == 16 and identity[1] == 1 and identity[16] == 1)
 print("Model node checks passed")

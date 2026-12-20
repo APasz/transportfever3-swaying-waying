@@ -181,13 +181,18 @@ local function repairRoots(model: RawTable): boolean
         local parent = repaired[root]
         if parent == nil then
             local animated = root.animations ~= nil and next(root.animations as RawTable) ~= nil
-            assert(not animated or (identityFrame and not implicit), "Cannot safely rebase an animated camera root")
-            assert(not implicit or samePose(nodes.transform(root), frame), "Cannot preserve implicit camera frames across LODs")
-            -- Supply a real runtime anchor while retaining the entire authored tree and its world poses.
-            if not identityFrame then
-                root.transf = nodes.multiply(inverse as {number}, nodes.transform(root))
+            if not animated and root.name == nil and samePose(nodes.transform(root), frame) then
+                -- A new parent here would split the root attachment frame across LODs.
+                root.name = ROOT_NODE
+                parent = root
+            else
+                assert(not animated or (identityFrame and not implicit), "Cannot safely rebase an animated camera root")
+                assert(not implicit or samePose(nodes.transform(root), frame), "Cannot preserve implicit camera frames across LODs")
+                if not identityFrame then
+                    root.transf = nodes.multiply(inverse as {number}, nodes.transform(root))
+                end
+                parent = { name = ROOT_NODE, transf = frame, children = { root } }
             end
-            parent = { name = ROOT_NODE, transf = frame, children = { root } }
             repaired[root] = parent
         end
         lod.node = parent

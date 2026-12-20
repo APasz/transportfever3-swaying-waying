@@ -20,7 +20,7 @@ local policy = harness.require("apasz_swaying_waying::/swaying_waying/model_poli
 local compatibility = harness.require("apasz_swaying_waying::/swaying_waying/model_compatibility.lua")
 local settings = harness.require("apasz_swaying_waying::/swaying_waying/settings.lua").resolve({ intensity = 1 })
 local visuals = dofile("tests/support/model_visuals.lua")
-local adapted, skipped, failed, nonRail, optedOut, cameraOnly = 0, 0, 0, 0, 0, 0
+local adapted, skipped, failed, nonRail, optedOut, cameraOnly, authored = 0, 0, 0, 0, 0, 0, 0
 
 for _, resource in ipairs(manifest.resources) do
 	local messageStart, warningStart, verboseStart = #harness.messages, #harness.warnings, #harness.verbose
@@ -49,6 +49,9 @@ for _, resource in ipairs(manifest.resources) do
 		elseif not vehicleSettings.swayEnabled then
 			cameraOnly = cameraOnly + 1
 			return "Camera-only (sway disabled by author)"
+		elseif policy.authoredSway(model, config) then
+			authored = authored + 1
+			return "Author-owned suspension"
 		end
 		skipped = skipped + 1
 		return "Skipped"
@@ -73,18 +76,19 @@ for _, resource in ipairs(manifest.resources) do
 end
 print(
 	string.format(
-		"Models: %d adapted; %d opted out; %d skipped; %d failed; %d non-rail; %d camera-only",
+		"Models: %d adapted; %d opted out; %d skipped; %d failed; %d non-rail; %d camera-only; %d author-owned",
 		adapted,
 		optedOut,
 		skipped,
 		failed,
 		nonRail,
-		cameraOnly
+		cameraOnly,
+		authored
 	)
 )
 if
 	failed > 0
-	or (adapted + skipped + optedOut + cameraOnly == 0)
+	or (adapted + skipped + optedOut + cameraOnly + authored == 0)
 	or (manifest.strict and (skipped > 0 or #harness.warnings > 0))
 then
 	os.exit(1)

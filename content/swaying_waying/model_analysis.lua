@@ -33,17 +33,24 @@ local function visit(node, parent, index, names, placements)
 		index.names[name] = entries
 	end
 	entries[#entries + 1] = node
+	local animations = node.animations
+	if animations ~= nil and (animations).tilt ~= nil then
+		local tilting = index.tilting or {}
+		tilting[#tilting + 1] = node
+		index.tilting = tilting
+	end
 	local hasAxle = names[name] == true
 	local swayable = not hasAxle and nodes.hasContent(node)
-	local rigid = not hasAxle and node.skin == nil and node.skinMaterials == nil
-	local hasContent = nodes.hasContent(node)
+	local rigid = node.skin == nil and node.skinMaterials == nil
+	if not rigid then
+		index.hasSkin = true
+	end
 	if node.children ~= nil then
 		for _, child in ipairs(node.children) do
 			visit(child, node, index, names, placements)
 			hasAxle = hasAxle or index.axles[child] == true
 			swayable = swayable or index.swayable[child] == true
 			rigid = rigid and index.rigid[child] == true and not placements[nodes.name(child, "")]
-			hasContent = true
 		end
 	end
 	if hasAxle then
@@ -52,7 +59,7 @@ local function visit(node, parent, index, names, placements)
 	if not names[name] and swayable then
 		index.swayable[node] = true
 	end
-	if rigid and not hasAxle and hasContent then
+	if rigid and not hasAxle then
 		index.rigid[node] = true
 	end
 end
@@ -62,8 +69,16 @@ local function build(lods, names, placements)
 	for _, value in ipairs(lods) do
 		local lod = dynamicTable(value)
 		local root = lod ~= nil and nodes.get((lod).node) or nil
-		if root ~= nil then
-			local index = { names = {}, parents = {}, axles = {}, swayable = {}, rigid = {}, seen = {} }
+		if root ~= nil and result[root] == nil then
+			local index = {
+				names = {},
+				parents = {},
+				axles = {},
+				swayable = {},
+				rigid = {},
+				seen = {},
+				hasSkin = false,
+			}
 			visit(root, nil, index, names, placements)
 			result[root] = index
 		end
@@ -233,102 +248,199 @@ local function withinSkin(node, index)
 	return false
 end
 
-local function safeTiltingBody(node, placements)
-	if node.skin ~= nil or node.skinMaterials ~= nil or placements[nodes.name(node, "")] then
-		return false
-	end
-	for _, child in ipairs(node.children or {}) do
-		if not safeTiltingBody(child, placements) then
-			return false
+local function tiltingBody(tilting, index, placements)
+	local candidate = nil
+	for _, node in ipairs(tilting) do
+		local name = nodes.name(node, "")
+		if index.swayable[node] and index.rigid[node] and not placements[name] and not withinSkin(node, index) then
+			if name == "" or #index.names[name] ~= 1 or candidate ~= nil then
+				return nil
+			end
+			candidate = name
 		end
 	end
-	return true
+	return candidate
 end
 
-local function tiltingBodyWithSkinnedPlacements(roots, placements, indices)
+local function directAxleCount(node, index, axles)
+	if node.children == nil or axles[nodes.name(node, "")] then
+		return 0
+	end
+	local count = 0
+	for _, part in ipairs(node.children) do
+		if index.axles[part] then
+			if not axles[nodes.name(part, "")] then
+				return 0
+			end
+			count = count + 1
+		end
+	end
+	return count
+end
+
+local IDENTITY = nodes.identity(0)
+
+local function fixedAxleBodies(roots, indices, axles)
+	if #roots < 2 or next(axles) == nil then
+		return nil
+	end
+	local separate, combined = false, false
+	local bodies = {}
+	for _, root in ipairs(roots) do
+		local index = indices[root]
+		if index.axles[root] then
+			if root.name ~= constants.ROOT_NODE or index.hasSkin or nodes.hasContent(root) or root.children == nil then
+				return nil
+			end
+			local children = root.children
+			for _, child in ipairs(children) do
+				if index.axles[child] then
+					local name = nodes.name(child, "")
+					if
+						bodies[root] ~= nil
+						or name == ""
+						or #index.names[name] ~= 1
+						or child.animations ~= nil
+						or not index.swayable[child]
+						or directAxleCount(child, index, axles) < 2
+					then
+						return nil
+					end
+					if child.transf ~= nil then
+						for i, component in ipairs(child.transf) do
+							if component ~= IDENTITY[i] then
+								return nil
+							end
+						end
+					end
+					bodies[root] = child
+				end
+			end
+			separate = separate or #children > 1
+			combined = combined or #children == 1
+		end
+	end
+	return separate and combined and bodies or nil
+end
+
+local function hasSiblingBogies(container, index, axles)
+	if container.children == nil then
+		return false
+	end
+	local bogies = 0
+	local hasBody = false
+	for _, child in ipairs(container.children) do
+		if index.axles[child] then
+			if directAxleCount(child, index, axles) == 0 then
+				return false
+			end
+			bogies = bogies + 1
+		elseif index.rigid[child] and index.swayable[child] then
+			hasBody = true
+		end
+	end
+	return hasBody and bogies >= 2
+end
+
+local function skinnedPlacementContainer(root, placements, index)
+	local container = root
+	local children = root.children
+	if children ~= nil and #children == 1 then
+		local child = (children)[1]
+		if compatibility.isBodyContainer(nodes.name(child, "")) then
+			container = child
+		end
+	end
+
+	local hasBone = false
+	for name in pairs(placements) do
+		local entries = index.names[name]
+		if entries ~= nil then
+			if #entries ~= 1 then
+				return nil
+			end
+			if entries[1] ~= container then
+				if not withinSkin(entries[1], index) then
+					return nil
+				end
+				hasBone = true
+			end
+		end
+	end
+	return hasBone and container or nil
+end
+
+local function skinnedBody(root, placements, index, axles)
+	if not index.hasSkin then
+		return nil, false
+	end
+	local container = skinnedPlacementContainer(root, placements, index)
+	if container == nil then
+		return nil, false
+	end
+	if index.tilting ~= nil then
+		return tiltingBody(index.tilting, index, placements), true
+	end
+	if not hasSiblingBogies(container, index, axles) then
+		return nil, false
+	end
+	local name = nodes.name(container, "")
+	if name == "" or #index.names[name] ~= 1 then
+		return nil, true
+	end
+	return name, true
+end
+
+local function bodyWithSkinnedPlacements(roots, placements, indices, axles)
 	if #roots == 0 or next(placements) == nil then
 		return nil, false
 	end
+	local first, recognized = skinnedBody(roots[1], placements, indices[roots[1]], axles)
+	if recognized and first == nil then
+		return nil, true
+	end
+
+	for lodIndex = 2, #roots do
+		local root = roots[lodIndex]
+		local candidate, matched = skinnedBody(root, placements, indices[root], axles)
+		if matched ~= recognized or candidate ~= first then
+			return nil, true
+		end
+	end
+	if first == nil then
+		return nil, false
+	end
+	local target = { [first] = true }
 	local result = {}
-	for lodIndex, root in ipairs(roots) do
-		local index = indices[root]
-		for name in pairs(placements) do
-			local entries = index.names[name]
-			if entries == nil or #entries ~= 1 or not withinSkin(entries[1], index) then
-				return nil, lodIndex > 1
-			end
-		end
-		local candidate = nil
-		local hasTilt = false
-		for name, entries in pairs(index.names) do
-			for _, node in ipairs(entries) do
-				local animations = node.animations
-				if animations ~= nil and (animations).tilt ~= nil then
-					hasTilt = true
-					if
-						index.swayable[node]
-						and not index.axles[node]
-						and not withinSkin(node, index)
-						and safeTiltingBody(node, placements)
-					then
-						if name == "" or #entries ~= 1 or candidate ~= nil then
-							return nil, true
-						end
-						candidate = name
-					end
-				end
-			end
-		end
-		if not hasTilt and lodIndex == 1 then
-			return nil, false
-		end
-		if candidate == nil then
-			return nil, true
-		end
-		if lodIndex > 1 and not result[1][candidate] then
-			return nil, true
-		end
-		result[lodIndex] = { [candidate] = true }
+	for i = 1, #roots do
+		result[i] = target
 	end
 	return result, true
 end
 
-local function collectVisualPlacementTargets(node, placementGroups, axleNodeNames, targets, depth, index)
-	if depth > MAX_NODE_DEPTH then
-		return
-	end
-	local nodeName = nodes.name(node, "")
-	if not compatibility.isBodyContainer(nodeName) and placementGroups[nodeName] and index.swayable[node] == true then
-		targets[nodeName] = true
-	end
-	local children = node.children
-	if children ~= nil then
-		for _, child in ipairs(children) do
-			collectVisualPlacementTargets(child, placementGroups, axleNodeNames, targets, depth + 1, index)
-		end
-	end
-end
-
-local function placementBodyTargetsByLod(roots, axleNodeNames, placementGroups, indices)
+local function placementBodyTargetsByLod(roots, placementGroups, indices)
 	if #roots == 0 or next(placementGroups) == nil then
 		return nil
 	end
-
 	local targetsByLod = {}
 	for lodIndex, root in ipairs(roots) do
+		local index = indices[root]
 		local targets = {}
-		collectVisualPlacementTargets(root, placementGroups, axleNodeNames, targets, 0, indices[root])
-
-		if next(targets) == nil then
-			return nil
-		end
-		if lodIndex > 1 and not sameStringSet(targetsByLod[1], targets) then
-			return nil
-		end
-		for target in pairs(targets) do
-			if countNamed(root, target, indices) ~= 1 then
-				return nil
+		for name in pairs(placementGroups) do
+			local entries = index.names[name]
+			if entries ~= nil and not compatibility.isBodyContainer(name) then
+				for _, node in ipairs(entries) do
+					if index.swayable[node] then
+						if #entries ~= 1 then
+							return nil
+						end
+						targets[name] = true
+					end
+				end
 			end
+		end
+		if next(targets) == nil or (lodIndex > 1 and not sameStringSet(targetsByLod[1], targets)) then
+			return nil
 		end
 		targetsByLod[lodIndex] = targets
 	end
@@ -424,7 +536,8 @@ local module = {
 	validateSections = validateSectionGroups,
 	placementTargets = placementBodyTargetsByLod,
 	bodyTargets = bodyTargetsByLod,
-	tiltingBodyWithSkinnedPlacements = tiltingBodyWithSkinnedPlacements,
+	fixedAxleBodies = fixedAxleBodies,
+	bodyWithSkinnedPlacements = bodyWithSkinnedPlacements,
 	sections = automaticSections,
 }
 return module

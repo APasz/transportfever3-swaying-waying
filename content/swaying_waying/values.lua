@@ -28,7 +28,7 @@ local function safeNodeSuffix(name)
 	return (name:gsub("[^%w_]", "_"))
 end
 
-local function validLag(value)
+local function nonnegative(value)
 	return type(value) == "number" and value >= 0.0 and value < math.huge
 end
 
@@ -36,8 +36,12 @@ local function validWheelbase(value)
 	return type(value) == "number" and value >= constants.MIN_WHEELBASE and value <= constants.MAX_WHEELBASE
 end
 
+local function nonnegativeInteger(value)
+	return nonnegative(value) and value % 1 == 0
+end
+
 local function positiveInteger(value)
-	if type(value) == "number" and value >= 1.0 and value < math.huge and value == math.floor(value) then
+	if nonnegativeInteger(value) and value > 0 then
 		return value
 	end
 	return nil
@@ -45,18 +49,17 @@ end
 
 local function denseArraySize(value)
 	local count = 0
+	local highest = 0
 	for key in pairs(value) do
 		if type(key) ~= "number" or key < 1.0 or key ~= math.floor(key) then
 			return nil
 		end
 		count = count + 1
-	end
-	for index = 1, count do
-		if value[index] == nil then
-			return nil
+		if key > highest then
+			highest = key
 		end
 	end
-	return count
+	return highest == count and count or nil
 end
 
 local function clamp(value, minimum, maximum)
@@ -73,7 +76,8 @@ local module = {
 	clamp = clamp,
 	asArray = dynamicArray,
 	nodeSuffix = safeNodeSuffix,
-	nonnegative = validLag,
+	nonnegative = nonnegative,
+	nonnegativeInteger = nonnegativeInteger,
 	wheelbase = validWheelbase,
 	positiveInteger = positiveInteger,
 	arraySize = denseArraySize,

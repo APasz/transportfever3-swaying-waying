@@ -1,7 +1,74 @@
+local nodes = ug_require("apasz_swaying_waying::/swaying_waying/model_nodes.lua") as SwayingWaying.ModelNodes
 local validation = ug_require("apasz_swaying_waying::/swaying_waying/values.lua") as SwayingWaying.Values
 local type RawTable = SwayingWaying.RawTable
+local type ModelNode = SwayingWaying.ModelNode
 local type Binding = SwayingWaying.ModelReference
 local MAX_PLACEMENT_DEPTH = 8
+
+local EMPTY_ENTRIES: {any} = {}
+
+local function seatEntries(metadata: RawTable): {any}
+    -- The base game promotes transportVehicle seats to seatProvider.
+    local provider = validation.asTable(metadata.seatProvider) or validation.asTable(metadata.transportVehicle)
+    local entries = provider ~= nil and (provider as RawTable).seats or metadata.seats
+    return validation.asArray(entries) or EMPTY_ENTRIES
+end
+
+local function emitters(metadata: RawTable): {any}
+    local particles = validation.asTable(metadata.particleSystem)
+    if particles == nil then return EMPTY_ENTRIES end
+    return validation.asArray((particles as RawTable).emitters) or EMPTY_ENTRIES
+end
+
+local function cameras(metadata: RawTable): {any}
+    local config = validation.asTable(metadata.cameraConfig)
+    if config == nil then return EMPTY_ENTRIES end
+    return validation.asArray((config as RawTable).positions) or EMPTY_ENTRIES
+end
+
+local record IndexedAttachment
+    entries: function(RawTable): {any}
+    field: string
+end
+
+local SEATS: IndexedAttachment = { entries = seatEntries, field = "group" }
+local EMITTERS: IndexedAttachment = { entries = emitters, field = "child" }
+local CAMERAS: IndexedAttachment = { entries = cameras, field = "group" }
+local INDEXED_ATTACHMENTS: {IndexedAttachment} = { SEATS, EMITTERS, CAMERAS }
+
+local function originalNodes(model: RawTable): {ModelNode}, {string: integer}
+    local lods = validation.asArray(model.lods)
+    local lod = lods ~= nil and validation.asTable((lods as {any})[1]) or nil
+    local root = lod ~= nil and nodes.get((lod as RawTable).node) or nil
+    assert(root ~= nil, "Indexed attachment needs LOD 0")
+    return nodes.preorder(root as ModelNode)
+end
+
+-- Legacy attachments count nodes in zero-based preorder before any LOD 0 edits.
+local function resolveIndexed(model: RawTable)
+    local tree: {ModelNode} | nil
+    local names: {string: integer} | nil
+    for _, spec in ipairs(INDEXED_ATTACHMENTS) do
+        local entries = spec.entries(model.metadata as RawTable)
+        if spec ~= CAMERAS and entries ~= EMPTY_ENTRIES and validation.arraySize(entries as RawTable) == nil then
+            error("Attachments for " .. spec.field .. " must be a dense array")
+        end
+        for _, entry in ipairs(entries) do
+            local index = type(entry) == "table" and (entry as RawTable)[spec.field] or nil
+            if type(index) == "number" then
+                assert(validation.nonnegativeInteger(index), "Attachment index must be a nonnegative integer")
+                if tree == nil then tree, names = originalNodes(model) end
+                local target = (tree as {ModelNode})[(index as integer) + 1]
+                if target == nil then error("Attachment index out of range: " .. tostring(index)) end
+                local name = nodes.name(target, "")
+                if name == "" or (names as {string: integer})[name] ~= 1 then
+                    error("Indexed attachment needs a unique node name: " .. name)
+                end
+                (entry as RawTable)[spec.field] = name
+            end
+        end
+    end
+end
 
 local function bind(owner: RawTable, field: string | integer, kind: SwayingWaying.ReferenceKind, bindings: {Binding})
     local target = owner[field]
@@ -78,6 +145,21 @@ local function arrayReferences(value: any, field: string, kind: SwayingWaying.Re
     end
 end
 
+local function cargoSeatReferences(value: any, bindings: {Binding}, seatCount: integer)
+    if value == nil then return end
+    local seats = validation.asArray(value)
+    assert(seats ~= nil and validation.arraySize(seats as RawTable) ~= nil, "Cargo seats must be a dense array")
+    -- Native cargo lists index seatProvider.seats. Only legacy seat records bind nodes.
+    if type((seats as {any})[1]) == "table" then
+        arrayReferences(seats, "group", "attachment", bindings)
+        return
+    end
+    for _, index in ipairs(seats as {any}) do
+        assert(validation.nonnegativeInteger(index), "Cargo seat indices must be nonnegative integers")
+        assert((index as integer) < seatCount, "Cargo seat index out of range")
+    end
+end
+
 local function placements(value: any, bindings: {Binding}, depth: integer)
     local fields = validation.asTable(value)
     if fields == nil then
@@ -95,16 +177,26 @@ local function placements(value: any, bindings: {Binding}, depth: integer)
     end
 end
 
-local function collect(metadata: RawTable): {Binding}
+local function collectPlacements(metadata: RawTable): {Binding}
     local bindings: {Binding} = {}
+    local rail = validation.asTable(metadata.railVehicle)
+    local config = rail ~= nil and validation.asTable((rail as RawTable).config) or nil
+    if config ~= nil then
+        placements((config as RawTable).fakeBogies, bindings, 0)
+    end
+    return bindings
+end
+
+local function collect(metadata: RawTable): {Binding}
+    local bindings = collectPlacements(metadata)
     emissionReferences(metadata, bindings)
-    arrayReferences(metadata.seats, "group", "attachment", bindings)
     arrayReferences(metadata.lights, "meshId", "mesh", bindings)
     arrayReferences(metadata.lightSources, "meshId", "mesh", bindings)
-    local seats = validation.asTable(metadata.seatProvider)
-    if seats ~= nil then
-        arrayReferences((seats as RawTable).seats, "group", "attachment", bindings)
-    end
+    -- Authored cameras keep their original group even when a seat follows a new pivot.
+    local seats = seatEntries(metadata)
+    if metadata.seats ~= seats then arrayReferences(metadata.seats, SEATS.field, "attachment", bindings) end
+    arrayReferences(seats, SEATS.field, "attachment", bindings)
+    arrayReferences(emitters(metadata), EMITTERS.field, "attachment", bindings)
     local lights = validation.asTable(metadata.lightSourceList)
     if lights ~= nil then
         arrayReferences((lights as RawTable).lights, "meshId", "mesh", bindings)
@@ -112,15 +204,6 @@ local function collect(metadata: RawTable): {Binding}
     local labels = validation.asTable(metadata.labelList)
     if labels ~= nil then
         arrayReferences((labels as RawTable).labels, "childId", "attachment", bindings)
-    end
-    local particles = validation.asTable(metadata.particleSystem)
-    if particles ~= nil then
-        arrayReferences((particles as RawTable).emitters, "child", "attachment", bindings)
-    end
-    local rail = validation.asTable(metadata.railVehicle)
-    local config = rail ~= nil and validation.asTable((rail as RawTable).config) or nil
-    if config ~= nil then
-        placements((config as RawTable).fakeBogies, bindings, 0)
     end
     local indicator = validation.asTable(metadata.loadIndicator)
     if indicator ~= nil then
@@ -148,7 +231,7 @@ local function collect(metadata: RawTable): {Binding}
                 local loadFields = validation.asTable(loadConfig)
                 local cargo = loadFields ~= nil and validation.asTable((loadFields as RawTable).cargoEntry) or nil
                 if cargo ~= nil then
-                    arrayReferences((cargo as RawTable).seats, "group", "attachment", bindings)
+                    cargoSeatReferences((cargo as RawTable).seats, bindings, #seats)
                 end
             end
         end
@@ -211,6 +294,9 @@ local function defaultLabels(metadata: RawTable): {RawTable}
 end
 
 local module: SwayingWaying.ModelReferences = {
+    seats = seatEntries,
+    resolveIndexed = resolveIndexed,
+    placements = collectPlacements,
     collect = collect, hasReferences = hasReferences, retarget = retarget, validate = validate, defaultLabels = defaultLabels,
 }
 return module
