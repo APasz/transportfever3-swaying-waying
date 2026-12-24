@@ -1,6 +1,6 @@
 # Swaying Waying — Poradnik gracza
 
-[🌐 Języki](../../README.md) · [Poradnik twórcy pojazdów](vehicles.md) · [Poradnik twórcy torów](tracks.md)
+[🌐 Języki](../../readme.md) · [Poradnik twórcy pojazdów](vehicles.md) · [Poradnik twórcy torów](tracks.md)
 
 Mod dodaje kołysanie i przechył na zewnątrz łuku w pociągach, wagonach osobowych i towarowych oraz tramwajach. Możesz też włączyć kamery pokładowe. Efekty nie zmieniają osiągów pojazdów. Włącz mod przy rozpoczęciu gry lub wczytywaniu zapisu. **Po zmianie ustawień ponownie wczytaj zapis.**
 
@@ -60,4 +60,4 @@ Tryby dodatkowe, np. **Obie + Dodatkowe**, sprawdzają kolejno miejsce załogi, 
 
 Włącz **Szczegółowe logowanie modeli**. Ponownie wczytaj zapis. W `stdout.txt` znajdź ścieżkę pliku `.mdl`. Przed ponownym uruchomieniem gry skopiuj dziennik z `crash_dump` w folderze danych użytkownika gry. Po awarii użyj kopii z datą i godziną. W zgłoszeniu podaj pojazd, ustawienia i kroki odtworzenia problemu. Dołącz dziennik.
 
-<!-- en: b38e3d46a06e0c99e352de8f242aafe079db8e4f9bd8d06ff708b85263288fe1 -->
+<!-- en: 53f9a3327f4f27d9f0ef6c25cab1f748eeb7c712b222b92a7ed69305053756ec -->

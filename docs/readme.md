@@ -1,10 +1,10 @@
 # Swaying Waying documentation
 
-Choose your language in the [release index](../release/README.md).
+Choose your language in the [release index](../release/readme.md).
 
 | Task | English guide |
 | --- | --- |
-| Configure the mod | [Player guide](../release/docs/en/README.md) |
+| Configure the mod | [Player guide](../release/docs/en/readme.md) |
 | Adapt a vehicle or check a model | [Vehicle author guide](../release/docs/en/vehicles.md) |
 | Adjust the response to a track | [Track author guide](../release/docs/en/tracks.md) |
 | Build, test or package the mod | [Development guide](development.md) |

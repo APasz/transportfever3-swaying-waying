@@ -21,7 +21,7 @@ To inspect one train, pass its vehicle ID or the ID of a carriage to `inspect(id
 Without an ID, the [inspector](../src/swaying_waying/spacing_probe.tl) checks transport vehicles for carriage lists.
 The engine rejects direct enumeration of `CARRIAGE_LIST`.
 
-Search [`stdout.txt`](../release/docs/en/README.md#troubleshooting) for `Spacing probe engine`.
+Search [`stdout.txt`](../release/docs/en/readme.md#troubleshooting) for `Spacing probe engine`.
 Check for a `complete` or `failed` entry.
 Each carriage entry gives the vehicle and carriage IDs, list position, offset, signed difference from the previous offset and two reversal flags.
 The first difference is zero. The inspector only reads game state.

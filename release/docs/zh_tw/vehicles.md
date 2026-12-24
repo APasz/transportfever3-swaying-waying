@@ -1,6 +1,6 @@
 # Swaying Waying — 車輛作者指南
 
-[🌐 選擇語言](../../README.md) · [玩家指南](README.md) · [軌道作者指南](tracks.md)
+[🌐 選擇語言](../../readme.md) · [玩家指南](readme.md) · [軌道作者指南](tracks.md)
 
 大多數車輛可自動適配。請保留現有中繼資料和原始變換器。模型無需依賴 Swaying Waying。將範例中的欄位新增到現有表中。
 
@@ -198,4 +198,4 @@ python3 scripts/check_game_models.py /path/to/my_mod --dependency /path/to/requi
 
 在遊戲內測試兩個方向和 LOD 切換。啟用預期的模組，檢查車輪、鉸接處、車門、座位、標識、粒子和攝影機。
 
-<!-- en: d807df74f15dfb9e46923de89d2d02f7156328a0db9abff9b8e3a2fe0d27028a -->
+<!-- en: de9f410c0c09975adea24a59dfad381b742c3d4ac0f4c182f8cbf5323f791d0b -->

@@ -1,6 +1,6 @@
 # Swaying Waying — 轨道作者指南
 
-[🌐 选择语言](../../README.md) · [玩家指南](README.md) · [车辆作者指南](vehicles.md)
+[🌐 选择语言](../../readme.md) · [玩家指南](readme.md) · [车辆作者指南](vehicles.md)
 
 轨道质量会改变摇摆强度和节奏。轨道无需安装 Swaying Waying 即可使用。无需导入或添加依赖。
 
@@ -46,4 +46,4 @@ categories = { "tracks", "swaying_waying_rougher" },
 3. 双向驶过分界处。检查隧道入口或上桥处的过渡。
 4. 关闭轨道影响后重试。差异应消失。
 
-<!-- en: 58ad4b4ef462efea06a1476b0ac24d2c059b42f75765317bcd409ae74a5b8766 -->
+<!-- en: 84c3481089a16a636d2bbbf385612147bb8840583355f3b34b2b87eb18b85e9f -->

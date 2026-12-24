@@ -1,6 +1,6 @@
 # Swaying Waying — 車両制作者ガイド
 
-[🌐 言語一覧](../../README.md) · [プレイヤーガイド](README.md) · [線路制作者ガイド](tracks.md)
+[🌐 言語一覧](../../readme.md) · [プレイヤーガイド](readme.md) · [線路制作者ガイド](tracks.md)
 
 ほとんどの車両は自動で動作します。既存のメタデータと変換処理を残してください。Swaying Waying への依存関係は不要です。例にある項目を既存のテーブルに追加します。
 
@@ -198,4 +198,4 @@ python3 scripts/check_game_models.py /path/to/my_mod --dependency /path/to/requi
 
 ゲーム内で両方向に走らせ、LOD の切り替えを確認します。併用する MOD を有効にし、車輪、連接部、ドア、座席、ラベル、粒子、カメラを確認します。
 
-<!-- en: d807df74f15dfb9e46923de89d2d02f7156328a0db9abff9b8e3a2fe0d27028a -->
+<!-- en: de9f410c0c09975adea24a59dfad381b742c3d4ac0f4c182f8cbf5323f791d0b -->

@@ -1,6 +1,6 @@
 # Swaying Waying — Spielanleitung
 
-[🌐 Sprachen](../../README.md) · [Anleitung für Fahrzeugbauer](vehicles.md) · [Anleitung für Gleisbauer](tracks.md)
+[🌐 Sprachen](../../readme.md) · [Anleitung für Fahrzeugbauer](vehicles.md) · [Anleitung für Gleisbauer](tracks.md)
 
 Die Mod ergänzt Züge, Wagen und Straßenbahnen um Schwankbewegungen, Kurvenneigung nach außen und optionale Kameras. Die Fahrleistung bleibt gleich. Aktiviere die Mod beim Spielstart oder beim Laden. **Lade den Spielstand nach Änderungen an den Einstellungen neu.**
 
@@ -60,4 +60,4 @@ Modi wie **Beide + Extras** prüfen nacheinander Personalplätze, Fahrgastsitze,
 
 Aktiviere **Detaillierte Modellprotokollierung**. Lade den Spielstand neu. Suche in `stdout.txt` nach dem Pfad der `.mdl`. Kopiere das Protokoll vor dem Neustart aus `crash_dump` im Benutzerdatenordner. Nutze nach einem Absturz die Kopie mit Zeitstempel. Melde Fahrzeug, Einstellungen und Schritte zusammen mit dem Protokoll.
 
-<!-- en: b38e3d46a06e0c99e352de8f242aafe079db8e4f9bd8d06ff708b85263288fe1 -->
+<!-- en: 53f9a3327f4f27d9f0ef6c25cab1f748eeb7c712b222b92a7ed69305053756ec -->

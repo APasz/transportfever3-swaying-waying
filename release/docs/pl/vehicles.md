@@ -1,6 +1,6 @@
 # Swaying Waying — Poradnik twórcy pojazdów
 
-[🌐 Języki](../../README.md) · [Poradnik gracza](README.md) · [Poradnik twórcy torów](tracks.md)
+[🌐 Języki](../../readme.md) · [Poradnik gracza](readme.md) · [Poradnik twórcy torów](tracks.md)
 
 Większość pojazdów działa automatycznie. Zachowaj metadane i oryginalny transformator. Model nie wymaga zależności od Swaying Waying. Dodaj pola z przykładów do istniejących tabel.
 
@@ -198,4 +198,4 @@ Kontrola kończy się błędem przy problemach z ładowaniem, zmianie geometrii 
 
 W grze sprawdź oba kierunki jazdy i zmiany LOD. Z docelowymi modami sprawdź koła, przeguby, drzwi, miejsca, etykiety, cząstki i kamery.
 
-<!-- en: d807df74f15dfb9e46923de89d2d02f7156328a0db9abff9b8e3a2fe0d27028a -->
+<!-- en: de9f410c0c09975adea24a59dfad381b742c3d4ac0f4c182f8cbf5323f791d0b -->

@@ -1,6 +1,6 @@
 # Swaying Waying — Poradnik twórcy torów
 
-[🌐 Języki](../../README.md) · [Poradnik gracza](README.md) · [Poradnik twórcy pojazdów](vehicles.md)
+[🌐 Języki](../../readme.md) · [Poradnik gracza](readme.md) · [Poradnik twórcy pojazdów](vehicles.md)
 
 Jakość toru zmienia intensywność i rytm kołysania. Tor działa bez Swaying Waying. Nie wymaga importu ani dodawania zależności.
 
@@ -46,4 +46,4 @@ Pojazd pamięta ostatni zwykły tor. Znaczniki obiektu mają pierwszeństwo prze
 3. Przejedź przez granicę w obu kierunkach. Sprawdź wjazd do tunelu lub na most.
 4. Powtórz test po wyłączeniu wpływu toru. Różnica powinna zniknąć.
 
-<!-- en: 58ad4b4ef462efea06a1476b0ac24d2c059b42f75765317bcd409ae74a5b8766 -->
+<!-- en: 84c3481089a16a636d2bbbf385612147bb8840583355f3b34b2b87eb18b85e9f -->

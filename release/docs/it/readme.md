@@ -1,6 +1,6 @@
 # Swaying Waying — Guida per i giocatori
 
-[🌐 Lingue](../../README.md) · [Guida per gli autori di veicoli](vehicles.md) · [Guida per gli autori di binari](tracks.md)
+[🌐 Lingue](../../readme.md) · [Guida per gli autori di veicoli](vehicles.md) · [Guida per gli autori di binari](tracks.md)
 
 La mod aggiunge oscillazioni visive, inclinazione verso l’esterno delle curve e telecamere facoltative a treni, carrozze, carri e tram. Le prestazioni restano invariate. Attiva la mod all’avvio o al caricamento di una partita. **Ricarica il salvataggio dopo ogni modifica alle impostazioni.**
 
@@ -60,4 +60,4 @@ Le modalità come **Entrambe + Extra** provano nell’ordine un posto del person
 
 Attiva **Registrazione dettagliata dei modelli**. Ricarica il salvataggio. Cerca in `stdout.txt` il percorso del file `.mdl`. Prima di riavviare, copia il registro da `crash_dump` nella cartella dei dati utente. Dopo un arresto anomalo usa la copia con data e ora. Includi veicolo, impostazioni, procedura e registro nella segnalazione.
 
-<!-- en: b38e3d46a06e0c99e352de8f242aafe079db8e4f9bd8d06ff708b85263288fe1 -->
+<!-- en: 53f9a3327f4f27d9f0ef6c25cab1f748eeb7c712b222b92a7ed69305053756ec -->

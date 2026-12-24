@@ -1,6 +1,6 @@
 # Swaying Waying — Guide du joueur
 
-[🌐 Langues](../../README.md) · [Création de véhicules](vehicles.md) · [Création de voies](tracks.md)
+[🌐 Langues](../../readme.md) · [Création de véhicules](vehicles.md) · [Création de voies](tracks.md)
 
 Le mod ajoute un balancement visuel, une inclinaison vers l’extérieur des courbes et des caméras facultatives aux trains, voitures, wagons et tramways. Les performances des véhicules restent identiques. Activez le mod au début d’une partie ou au chargement. **Rechargez la sauvegarde après chaque modification des réglages.**
 
@@ -60,4 +60,4 @@ Les modes comme **Les deux + Supplément** essaient successivement un poste d’
 
 Activez **Journalisation détaillée des modèles**. Rechargez la sauvegarde. Cherchez dans `stdout.txt` le chemin du fichier `.mdl`. Avant de redémarrer, copiez le journal depuis `crash_dump` dans les données utilisateur. Après un plantage, utilisez la copie horodatée. Joignez le journal, le véhicule, les réglages et les étapes au signalement.
 
-<!-- en: b38e3d46a06e0c99e352de8f242aafe079db8e4f9bd8d06ff708b85263288fe1 -->
+<!-- en: 53f9a3327f4f27d9f0ef6c25cab1f748eeb7c712b222b92a7ed69305053756ec -->

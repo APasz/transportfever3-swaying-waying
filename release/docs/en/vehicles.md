@@ -1,6 +1,6 @@
 # Swaying Waying — Vehicle author guide
 
-[🌐 Languages](../../README.md) · [Player guide](README.md) · [Track author guide](tracks.md)
+[🌐 Languages](../../readme.md) · [Player guide](readme.md) · [Track author guide](tracks.md)
 
 Most vehicles work automatically. Keep your metadata and original transformator. Your model can load without Swaying Waying. The examples show fields to add to existing tables.
 

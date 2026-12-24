@@ -60,23 +60,24 @@ StyLua parses the output as Lua 5.2. Tests supply the required `bit32` functions
 ### Release documentation
 
 Use the [English guides](../release/docs/en/) as the source for translations.
-Match each directory name to its language key in [`strings.json`](../strings.json).
+Use lowercase for all file and directory names in the release.
+For example, the [`strings.json`](../strings.json) key `pt_BR` maps to `docs/pt_br/`. Keep the original key in the game data.
 Keep code, identifiers and log messages unchanged. Use the translated labels from the game.
 
 Calculate the SHA-256 of the English file (UTF-8, LF).
 After you review a translation, put that value in its final `<!-- en: … -->` comment.
 For example, use `sha256sum release/docs/en/vehicles.md` for the vehicle guide.
-Run `python3 tests/release_docs_check.py` to check coverage, links, settings, examples and revision markers.
+Run `python3 tests/release_docs_check.py` to check path case, language coverage, links, settings, examples and revision markers.
 Set `TPF3_GAME_DIR` to include the installed game's language list in the check.
 
 | Source | Path in the mod |
 | --- | --- |
-| [Language index](../release/README.md) | `README.md` |
+| [Language index](../release/readme.md) | `readme.md` |
 | [Localised guides](../release/docs/) | `docs/` |
 | [Previous author guide entry point](model-authors.md) | `model-authors.md` |
 
 Keep development documents and test tools in the repository.
-Open the archive's `README.md` and check that you can reach all three guides without an internet connection.
+Open the archive's `readme.md` and check that you can reach all three guides without an internet connection.
 
 ## Code layout
 
@@ -170,7 +171,7 @@ A forward view points within 45° of the model's +X axis. The seat's `forward` f
 
 1. The selector prefers a forward crew view with the `driving` or `driving_upright` animation.
 2. Otherwise, it uses the first forward crew view, then the first valid crew view in model order.
-3. If no crew view is usable, it follows the [camera mode](../release/docs/en/README.md#onboard-cameras).
+3. If no crew view is usable, it follows the [camera mode](../release/docs/en/readme.md#onboard-cameras).
 
 Eye height is 1.2 m above the seat origin, or 1.6 m for `idle` and `walk`.
 The default field of view is 60°. A camera within 1 m with matching forward and up directions supplies its pose and field of view.
@@ -269,7 +270,7 @@ Both default to off. Use this procedure with the switch and test case in the rel
 
 ### After the capture
 
-1. Copy [`stdout.txt`](../release/docs/en/README.md#troubleshooting) before the next restart.
+1. Copy [`stdout.txt`](../release/docs/en/readme.md#troubleshooting) before the next restart.
 2. Set the switch back to `false`.
 3. Run `scripts/validate.sh --generate` again.
 4. Restart the game before you measure performance.

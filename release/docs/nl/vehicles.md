@@ -1,6 +1,6 @@
 # Swaying Waying — Gids voor voertuigbouwers
 
-[🌐 Talen](../../README.md) · [Spelersgids](README.md) · [Gids voor spoorbouwers](tracks.md)
+[🌐 Talen](../../readme.md) · [Spelersgids](readme.md) · [Gids voor spoorbouwers](tracks.md)
 
 De meeste voertuigen werken automatisch. Behoud de metadata en de oorspronkelijke transformator. Je model heeft Swaying Waying niet nodig als afhankelijkheid. Voeg de velden uit de voorbeelden toe aan de bestaande tabellen.
 
@@ -198,4 +198,4 @@ De controle mislukt bij laadfouten, gewijzigde geometrie of materialen in rust o
 
 Test beide rijrichtingen en LOD-wisselingen in het spel. Controleer wielen, scharnieren, deuren, stoelen, labels, deeltjes en camera’s met de bedoelde mods.
 
-<!-- en: d807df74f15dfb9e46923de89d2d02f7156328a0db9abff9b8e3a2fe0d27028a -->
+<!-- en: de9f410c0c09975adea24a59dfad381b742c3d4ac0f4c182f8cbf5323f791d0b -->

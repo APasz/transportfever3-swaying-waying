@@ -14,8 +14,8 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE = ROOT / "release"
 GUIDES = RELEASE / "docs"
-INDEX = RELEASE / "README.md"
-NAMES = ("README.md", "vehicles.md", "tracks.md")
+INDEX = RELEASE / "readme.md"
+NAMES = (INDEX.name, "vehicles.md", "tracks.md")
 LINK = re.compile(r"\]\(([^)]+)\)")
 CODE = re.compile(r"```.*?```|`[^`\n]+`", re.DOTALL)
 REVISION = re.compile(r"\n<!-- en: ([a-f0-9]{64}) -->\n\Z")
@@ -27,12 +27,23 @@ class Setting(TypedDict):
     defaultIndex: int
 
 
+def check_lowercase_paths() -> None:
+    for directory in (RELEASE, ROOT / "content", ROOT / "_metadata"):
+        for path in directory.rglob("*"):
+            if path.name != path.name.lower():
+                raise ValueError(
+                    f"Use lowercase release paths: {path.relative_to(ROOT)}"
+                )
+
+
 def local_links(path: Path, text: str) -> set[Path]:
     links: set[Path] = set()
     for match in LINK.finditer(text):
         target = match[1]
         if target.startswith("https://"):
             continue
+        if target != target.lower():
+            raise ValueError(f"{path}: use a lowercase release link for {target}")
         destination = (path.parent / target).resolve()
         if not destination.is_relative_to(RELEASE) or not destination.is_file():
             raise ValueError(f"{path}: broken release link {target}")
@@ -73,6 +84,7 @@ def check_translation(path: Path, text: str, english: str) -> None:
 
 
 def main() -> None:
+    check_lowercase_paths()
     catalogues = cast(
         dict[str, dict[str, str]],
         json.loads((ROOT / "strings.json").read_text(encoding="utf-8")),
@@ -92,7 +104,11 @@ def main() -> None:
         if missing := locales - catalogues.keys():
             raise ValueError(f"Missing game locales: {sorted(missing)}")
 
-    expected = {GUIDES / lang / name for lang in catalogues for name in NAMES}
+    labels_by_folder = {key.lower(): labels for key, labels in catalogues.items()}
+    if len(labels_by_folder) != len(catalogues):
+        raise ValueError("Language keys must be unique after conversion to lowercase")
+
+    expected = {GUIDES / folder / name for folder in labels_by_folder for name in NAMES}
     actual = {p for p in RELEASE.rglob("*") if p.is_file()}
     if difference := actual ^ (expected | {INDEX}):
         raise ValueError(f"Unexpected or missing release files: {sorted(difference)}")
@@ -107,8 +123,8 @@ def main() -> None:
             raise ValueError(
                 f"{path}: link to the language index and both other guides"
             )
-        if path.name == "README.md":
-            check_settings(path, text, catalogues[lang], settings)
+        if path.name == INDEX.name:
+            check_settings(path, text, labels_by_folder[lang], settings)
         if lang != "en":
             check_translation(
                 path, text, (GUIDES / "en" / path.name).read_text(encoding="utf-8")

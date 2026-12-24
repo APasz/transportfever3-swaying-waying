@@ -1,6 +1,6 @@
 # Swaying Waying — Guía para autores de vehículos
 
-[🌐 Idiomas](../../README.md) · [Guía del jugador](README.md) · [Guía para autores de vías](tracks.md)
+[🌐 Idiomas](../../readme.md) · [Guía del jugador](readme.md) · [Guía para autores de vías](tracks.md)
 
 La mayoría de los vehículos funcionan automáticamente. Conserva los metadatos y el transformador original. El modelo no requiere Swaying Waying. Añade los campos de los ejemplos a las tablas existentes.
 
@@ -198,4 +198,4 @@ La comprobación falla por errores de carga, cambios de geometría o materiales 
 
 Prueba ambos sentidos y los cambios de LOD en el juego. Comprueba ruedas, articulaciones, puertas, asientos, rótulos, partículas y cámaras con los mods previstos.
 
-<!-- en: d807df74f15dfb9e46923de89d2d02f7156328a0db9abff9b8e3a2fe0d27028a -->
+<!-- en: de9f410c0c09975adea24a59dfad381b742c3d4ac0f4c182f8cbf5323f791d0b -->

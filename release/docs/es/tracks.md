@@ -1,6 +1,6 @@
 # Swaying Waying — Guía para autores de vías
 
-[🌐 Idiomas](../../README.md) · [Guía del jugador](README.md) · [Guía para autores de vehículos](vehicles.md)
+[🌐 Idiomas](../../readme.md) · [Guía del jugador](readme.md) · [Guía para autores de vehículos](vehicles.md)
 
 La calidad de la vía cambia la intensidad y el ritmo del balanceo. La vía funciona sin Swaying Waying. No requiere importaciones ni dependencias.
 
@@ -46,4 +46,4 @@ El vehículo recuerda la última vía normal. Las etiquetas de la estructura sus
 3. Cruza el límite en ambos sentidos. Comprueba la entrada en un túnel o puente.
 4. Repite la prueba sin influencia de la vía. La diferencia debe desaparecer.
 
-<!-- en: 58ad4b4ef462efea06a1476b0ac24d2c059b42f75765317bcd409ae74a5b8766 -->
+<!-- en: 84c3481089a16a636d2bbbf385612147bb8840583355f3b34b2b87eb18b85e9f -->

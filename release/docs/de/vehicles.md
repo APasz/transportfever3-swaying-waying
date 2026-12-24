@@ -1,6 +1,6 @@
 # Swaying Waying — Anleitung für Fahrzeugbauer
 
-[🌐 Sprachen](../../README.md) · [Spielanleitung](README.md) · [Anleitung für Gleisbauer](tracks.md)
+[🌐 Sprachen](../../readme.md) · [Spielanleitung](readme.md) · [Anleitung für Gleisbauer](tracks.md)
 
 Die meisten Fahrzeuge funktionieren automatisch. Behalte Metadaten und Transformator bei. Dein Modell braucht keine Abhängigkeit von Swaying Waying. Ergänze die vorhandenen Tabellen wie in den Beispielen.
 
@@ -198,4 +198,4 @@ Ladefehler, geänderte Ruhegeometrie oder Materialien und eine Auswahl ohne Schi
 
 Teste beide Richtungen und LOD-Wechsel im Spiel. Prüfe Räder, Gelenke, Türen, Sitze, Beschriftungen, Partikel und Kameras mit den vorgesehenen Mods.
 
-<!-- en: d807df74f15dfb9e46923de89d2d02f7156328a0db9abff9b8e3a2fe0d27028a -->
+<!-- en: de9f410c0c09975adea24a59dfad381b742c3d4ac0f4c182f8cbf5323f791d0b -->

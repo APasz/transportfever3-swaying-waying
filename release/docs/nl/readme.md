@@ -1,6 +1,6 @@
 # Swaying Waying — Spelersgids
 
-[🌐 Talen](../../README.md) · [Gids voor voertuigbouwers](vehicles.md) · [Gids voor spoorbouwers](tracks.md)
+[🌐 Talen](../../readme.md) · [Gids voor voertuigbouwers](vehicles.md) · [Gids voor spoorbouwers](tracks.md)
 
 Deze mod laat treinen, rijtuigen, wagons en trams schommelen en in bochten naar buiten hellen. Je kunt ook boordcamera’s toevoegen. De prestaties van het voertuig blijven gelijk. Schakel de mod in bij een nieuw spel of bij het laden van een opgeslagen spel. **Laad het spel opnieuw na een wijziging van de instellingen.**
 
@@ -60,4 +60,4 @@ Extra modi zoals **Beide + Extra** proberen achtereenvolgens een personeelsplaat
 
 Schakel **Gedetailleerde modellogboeken** in. Laad het spel opnieuw. Zoek in `stdout.txt` naar het pad van het `.mdl`‑bestand. Kopieer het logboek vóór het herstarten uit `crash_dump` in de gebruikersmap van het spel. Gebruik na een crash de kopie met tijdstempel. Vermeld het voertuig, de instellingen en de stappen in je melding en voeg het logboek toe.
 
-<!-- en: b38e3d46a06e0c99e352de8f242aafe079db8e4f9bd8d06ff708b85263288fe1 -->
+<!-- en: 53f9a3327f4f27d9f0ef6c25cab1f748eeb7c712b222b92a7ed69305053756ec -->

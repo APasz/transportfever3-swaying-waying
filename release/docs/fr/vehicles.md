@@ -1,6 +1,6 @@
 # Swaying Waying — Création de véhicules
 
-[🌐 Langues](../../README.md) · [Guide du joueur](README.md) · [Création de voies](tracks.md)
+[🌐 Langues](../../readme.md) · [Guide du joueur](readme.md) · [Création de voies](tracks.md)
 
 La plupart des véhicules fonctionnent sans modification. Conservez vos métadonnées et votre transformateur. Le modèle ne dépend pas de Swaying Waying. Ajoutez les champs des exemples aux tables existantes.
 
@@ -198,4 +198,4 @@ Le contrôle échoue en cas d’erreur de chargement, de modification des matér
 
 Testez les deux sens et les changements de LOD en jeu. Vérifiez roues, articulations, portes, sièges, inscriptions, particules et caméras avec les mods prévus.
 
-<!-- en: d807df74f15dfb9e46923de89d2d02f7156328a0db9abff9b8e3a2fe0d27028a -->
+<!-- en: de9f410c0c09975adea24a59dfad381b742c3d4ac0f4c182f8cbf5323f791d0b -->

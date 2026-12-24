@@ -1,6 +1,6 @@
 # Swaying Waying author guides
 
-Open the [guide index](README.md) and choose your language.
+Open the [guide index](readme.md) and choose your language.
 
 - **Vehicle authors** can find model tags, body sections, attachments and test commands in the vehicle guide.
 - **Track authors** can find categories, speed limits and test steps in the track guide.

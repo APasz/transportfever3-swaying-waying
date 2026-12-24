@@ -1,6 +1,6 @@
 # Swaying Waying — Guida per gli autori di binari
 
-[🌐 Lingue](../../README.md) · [Guida per i giocatori](README.md) · [Guida per gli autori di veicoli](vehicles.md)
+[🌐 Lingue](../../readme.md) · [Guida per i giocatori](readme.md) · [Guida per gli autori di veicoli](vehicles.md)
 
 La qualità del binario cambia intensità e ritmo dell’oscillazione. Il binario funziona senza Swaying Waying. Non servono importazioni o dipendenze.
 
@@ -46,4 +46,4 @@ Il veicolo ricorda l’ultimo binario normale. I tag della struttura sostituisco
 3. Supera il confine in entrambi i sensi. Controlla l’ingresso in galleria o su un ponte.
 4. Ripeti senza influenza del binario. La differenza dovrebbe sparire.
 
-<!-- en: 58ad4b4ef462efea06a1476b0ac24d2c059b42f75765317bcd409ae74a5b8766 -->
+<!-- en: 84c3481089a16a636d2bbbf385612147bb8840583355f3b34b2b87eb18b85e9f -->

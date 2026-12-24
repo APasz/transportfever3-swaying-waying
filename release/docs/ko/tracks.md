@@ -1,6 +1,6 @@
 # Swaying Waying — 선로 제작 가이드
 
-[🌐 언어 선택](../../README.md) · [플레이어 가이드](README.md) · [차량 제작 가이드](vehicles.md)
+[🌐 언어 선택](../../readme.md) · [플레이어 가이드](readme.md) · [차량 제작 가이드](vehicles.md)
 
 선로 상태는 흔들림의 강도와 리듬을 바꿉니다. 선로는 Swaying Waying 없이도 작동합니다. 가져오기나 종속성 지정이 필요 없습니다.
 
@@ -46,4 +46,4 @@ categories = { "tracks", "swaying_waying_rougher" },
 3. 경계를 양방향으로 통과하세요. 터널이나 교량에 진입할 때의 변화를 확인하세요.
 4. 선로 영향을 끄고 반복하세요. 차이가 사라져야 합니다.
 
-<!-- en: 58ad4b4ef462efea06a1476b0ac24d2c059b42f75765317bcd409ae74a5b8766 -->
+<!-- en: 84c3481089a16a636d2bbbf385612147bb8840583355f3b34b2b87eb18b85e9f -->

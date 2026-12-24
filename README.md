@@ -4,9 +4,9 @@ Swaying Waying adds body motion and optional onboard cameras.
 It works with compatible trains, coaches, wagons and trams from the base game and other mods.
 The effects are visual. Vehicle performance and the transport simulation stay the same.
 
-**[Guides in all supported languages](release/README.md)**
+**[Guides in all supported languages](release/readme.md)**
 
-- [Player guide](release/docs/en/README.md) covers settings, [camera modes](release/docs/en/README.md#onboard-cameras) and [troubleshooting](release/docs/en/README.md#troubleshooting).
+- [Player guide](release/docs/en/readme.md) covers settings, [camera modes](release/docs/en/readme.md#onboard-cameras) and [troubleshooting](release/docs/en/readme.md#troubleshooting).
 - [Vehicle author guide](release/docs/en/vehicles.md) covers tags, moving parts, levels of detail and the [model checker](release/docs/en/vehicles.md#checking-a-model).
 - [Track author guide](release/docs/en/tracks.md) covers track categories, speed limits and transitions at bridges and tunnels.
 
@@ -27,7 +27,7 @@ If you use Cayde's Track Cant or James' Reusable US Assets, [check compatibility
 - Each balance multiplies **Sway intensity**. For example, 2× intensity and 0.5× pitch give 1× pitch before track and vehicle effects.
 - To skip curvature checks, set **Curve lean intensity** to **Off** and **Straight / Curve sway** to **100 / 100**.
 
-See the [settings table](release/docs/en/README.md#settings) for the defaults.
+See the [settings table](release/docs/en/readme.md#settings) for the defaults.
 
 ## Compatibility
 
@@ -45,10 +45,10 @@ Model authors can also disable sway or cameras.
 
 ## Troubleshooting
 
-Follow the [diagnostic steps](release/docs/en/README.md#troubleshooting) to collect a model log.
+Follow the [diagnostic steps](release/docs/en/readme.md#troubleshooting) to collect a model log.
 See the [game log file guide](https://wiki.transportfever3.com/doku.php?id=gamemanual:installation:gamefilelocations#game_log_files) for the location of `stdout.txt`.
 
 ## Development
 
 See the [development guide](docs/development.md) for setup, validation and packaging.
-The [documentation index](docs/README.md) also links to the performance notes and native tests.
+The [documentation index](docs/readme.md) also links to the performance notes and native tests.

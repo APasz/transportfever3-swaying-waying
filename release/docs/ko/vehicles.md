@@ -1,6 +1,6 @@
 # Swaying Waying — 차량 제작 가이드
 
-[🌐 언어 선택](../../README.md) · [플레이어 가이드](README.md) · [선로 제작 가이드](tracks.md)
+[🌐 언어 선택](../../readme.md) · [플레이어 가이드](readme.md) · [선로 제작 가이드](tracks.md)
 
 대부분의 차량은 자동으로 작동합니다. 기존 메타데이터와 원래 변환기를 유지하세요. Swaying Waying을 필수 모드로 지정할 필요가 없습니다. 예시의 필드를 기존 테이블에 추가하세요.
 
@@ -198,4 +198,4 @@ python3 scripts/check_game_models.py /path/to/my_mod --dependency /path/to/requi
 
 게임에서 양방향 주행과 LOD 전환을 시험하세요. 함께 사용할 모드를 켜고 바퀴, 관절, 문, 좌석, 이름표, 입자와 카메라를 확인하세요.
 
-<!-- en: d807df74f15dfb9e46923de89d2d02f7156328a0db9abff9b8e3a2fe0d27028a -->
+<!-- en: de9f410c0c09975adea24a59dfad381b742c3d4ac0f4c182f8cbf5323f791d0b -->

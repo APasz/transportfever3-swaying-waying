@@ -1,6 +1,6 @@
 # Swaying Waying — Player guide
 
-[🌐 Languages](../../README.md) · [Vehicle author guide](vehicles.md) · [Track author guide](tracks.md)
+[🌐 Languages](../../readme.md) · [Vehicle author guide](vehicles.md) · [Track author guide](tracks.md)
 
 The mod adds sway, outward lean in curves and optional cameras to trains, coaches, wagons and trams. It does not change vehicle performance. Enable the mod when you start a game or load a save. **Reload the save after you change a setting.**
 

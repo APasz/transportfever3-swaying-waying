@@ -1,6 +1,6 @@
 # Swaying Waying — Anleitung für Gleisbauer
 
-[🌐 Sprachen](../../README.md) · [Spielanleitung](README.md) · [Anleitung für Fahrzeugbauer](vehicles.md)
+[🌐 Sprachen](../../readme.md) · [Spielanleitung](readme.md) · [Anleitung für Fahrzeugbauer](vehicles.md)
 
 Die Gleisqualität verändert Stärke und Rhythmus. Das Gleis funktioniert ohne Swaying Waying. Import und Abhängigkeit sind unnötig.
 
@@ -46,4 +46,4 @@ Das Fahrzeug merkt sich das letzte normale Gleis. Bauwerkstags ersetzen Strecken
 3. Überfahre die Grenze in beiden Richtungen. Prüfe die Einfahrt in einen Tunnel oder auf eine Brücke.
 4. Wiederhole den Test ohne Gleiseinfluss. Der Unterschied sollte verschwinden.
 
-<!-- en: 58ad4b4ef462efea06a1476b0ac24d2c059b42f75765317bcd409ae74a5b8766 -->
+<!-- en: 84c3481089a16a636d2bbbf385612147bb8840583355f3b34b2b87eb18b85e9f -->

@@ -1,6 +1,6 @@
 # Swaying Waying — Création de voies
 
-[🌐 Langues](../../README.md) · [Guide du joueur](README.md) · [Création de véhicules](vehicles.md)
+[🌐 Langues](../../readme.md) · [Guide du joueur](readme.md) · [Création de véhicules](vehicles.md)
 
 La qualité de la voie modifie l’intensité et le rythme du balancement. La voie fonctionne sans Swaying Waying. Aucun import ni dépendance ne sont nécessaires.
 
@@ -46,4 +46,4 @@ Le véhicule mémorise la dernière voie normale. Les balises d’ouvrage rempla
 3. Franchissez la limite dans les deux sens. Vérifiez l’entrée dans un tunnel ou sur un pont.
 4. Répétez sans influence de la voie. La différence doit disparaître.
 
-<!-- en: 58ad4b4ef462efea06a1476b0ac24d2c059b42f75765317bcd409ae74a5b8766 -->
+<!-- en: 84c3481089a16a636d2bbbf385612147bb8840583355f3b34b2b87eb18b85e9f -->

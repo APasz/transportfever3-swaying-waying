@@ -1,6 +1,6 @@
 # Swaying Waying — Gids voor spoorbouwers
 
-[🌐 Talen](../../README.md) · [Spelersgids](README.md) · [Gids voor voertuigbouwers](vehicles.md)
+[🌐 Talen](../../readme.md) · [Spelersgids](readme.md) · [Gids voor voertuigbouwers](vehicles.md)
 
 De spoorkwaliteit verandert de sterkte en het ritme van de schommeling. Het spoor werkt zonder Swaying Waying. Je hoeft niets te importeren of als afhankelijkheid op te geven.
 
@@ -46,4 +46,4 @@ Het voertuig onthoudt het laatste gewone spoor. Tags van kunstwerken gaan voor l
 3. Rijd in beide richtingen over een grens. Controleer de overgang naar een tunnel of brug.
 4. Herhaal de test met de spoorinvloed uit. Het verschil moet verdwijnen.
 
-<!-- en: 58ad4b4ef462efea06a1476b0ac24d2c059b42f75765317bcd409ae74a5b8766 -->
+<!-- en: 84c3481089a16a636d2bbbf385612147bb8840583355f3b34b2b87eb18b85e9f -->

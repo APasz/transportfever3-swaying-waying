@@ -1,6 +1,6 @@
 # Swaying Waying — 線路制作者ガイド
 
-[🌐 言語一覧](../../README.md) · [プレイヤーガイド](README.md) · [車両制作者ガイド](vehicles.md)
+[🌐 言語一覧](../../readme.md) · [プレイヤーガイド](readme.md) · [車両制作者ガイド](vehicles.md)
 
 線路の状態は揺れの強さとリズムに影響します。線路は Swaying Waying がなくても使えます。インポートや依存関係は不要です。
 
@@ -46,4 +46,4 @@ categories = { "tracks", "swaying_waying_rougher" },
 3. 境界を両方向に通過します。トンネルや橋に入るときの変化を確認します。
 4. 線路の影響をオフにして再試行します。差がなくなることを確認します。
 
-<!-- en: 58ad4b4ef462efea06a1476b0ac24d2c059b42f75765317bcd409ae74a5b8766 -->
+<!-- en: 84c3481089a16a636d2bbbf385612147bb8840583355f3b34b2b87eb18b85e9f -->

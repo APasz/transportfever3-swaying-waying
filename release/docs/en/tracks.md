@@ -1,6 +1,6 @@
 # Swaying Waying — Track author guide
 
-[🌐 Languages](../../README.md) · [Player guide](README.md) · [Vehicle author guide](vehicles.md)
+[🌐 Languages](../../readme.md) · [Player guide](readme.md) · [Vehicle author guide](vehicles.md)
 
 Track quality changes sway strength and rhythm. The track works without Swaying Waying. No import or dependency is necessary.
 

@@ -1,6 +1,6 @@
 # Swaying Waying — 軌道作者指南
 
-[🌐 選擇語言](../../README.md) · [玩家指南](README.md) · [車輛作者指南](vehicles.md)
+[🌐 選擇語言](../../readme.md) · [玩家指南](readme.md) · [車輛作者指南](vehicles.md)
 
 軌道品質會改變搖擺強度和節奏。軌道無需安裝 Swaying Waying 即可使用。無需匯入或新增依賴。
 
@@ -46,4 +46,4 @@ categories = { "tracks", "swaying_waying_rougher" },
 3. 雙向駛過分界處。檢查隧道入口或上橋處的過渡。
 4. 關閉軌道影響後重試。差異應消失。
 
-<!-- en: 58ad4b4ef462efea06a1476b0ac24d2c059b42f75765317bcd409ae74a5b8766 -->
+<!-- en: 84c3481089a16a636d2bbbf385612147bb8840583355f3b34b2b87eb18b85e9f -->
