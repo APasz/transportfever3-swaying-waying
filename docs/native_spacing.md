@@ -1,54 +1,96 @@
-# Native spacing investigation
+# Native carriage spacing
 
-The read-only spacing investigation confirmed that `carriageListSystem` exposes native offsets. One measured 20-carriage consist was 500.808594 m long, with adjacent offset differences of 16.295364–32.304703 m. Offsets decreased along carriage order, spanning positive and negative values around the consist reference point. In that test, render observations showed the same wheel distance across carriages, while the API `reversed` flag differed between carriages. Subsequent paired four-carriage tests established the orientation mapping below.
+The game exposes carriage offsets through `carriageListSystem`.
+Vehicle transformators cannot call `api.engine` to read them.
+The mod uses a separate long-wave phase for each carriage by default.
+The experimental [`carriageLag` switch](development.md#motion-isolation) uses an estimated spacing of 20 m per carriage position.
 
-Transformators cannot call `api.engine`, and a supported way to deliver native offsets to ordinary vehicle transformators has not yet been established. Long-wave motion uses independent carriage phases by default. A common consist phase with approximate 20 m spacing remains available through the default-off `carriageLag` developer switch; it does not use native offsets.
+In one 20-carriage train, the measured length was 500.808594 m.
+The differences between adjacent offsets ranged from 16.295364 to 32.304703 m in magnitude.
+Offsets decreased along the list and crossed zero. All carriages reported the same wheel distance.
 
-In a loaded test save, run this in the Lua console to inspect every consist:
+## Inspect offsets
+
+In a loaded test save, run this command in the Lua console.
 
 ```lua
 ug_require("apasz_swaying_waying::/swaying_waying/spacing_probe.lua").inspect()
 ```
 
-Pass a consist or carriage entity ID to `inspect(id)` to limit the output. The all-consist scan enumerates transport vehicles and filters for carriage lists; the engine rejects direct enumeration of `CARRIAGE_LIST`. `Spacing probe engine` entries in `stdout.txt` report native offsets and signed differences between adjacent offsets, with explicit begin, completion, and failure markers. This probe only reads game state and is never called by the vehicle transformator.
+To inspect one train, pass its vehicle ID or the ID of a carriage to `inspect(id)`.
+Without an ID, the [inspector](../src/swaying_waying/spacing_probe.tl) checks transport vehicles for carriage lists.
+The engine rejects direct enumeration of `CARRIAGE_LIST`.
 
-The custom-state bridge is ruled out for carriages without `CUSTOM_STATE`. In the native test, `makeCustomEntityUpdateStateCmd` asserted in `GetComponentDataIndex` on the simulation thread because the component was absent. It requires an existing component; it does not create one. Lua `pcall` cannot catch this asynchronous native failure. Both old entry points in `spacing_bridge_probe.lua` are disabled and raise a Lua error before accessing any game API, so console-history calls cannot repeat the command.
+Search [`stdout.txt`](../release/docs/en/README.md#troubleshooting) for `Spacing probe engine`.
+Check for a `complete` or `failed` entry.
+Each carriage entry gives the vehicle and carriage IDs, list position, offset, signed difference from the previous offset and two reversal flags.
+The first difference is zero. The inspector only reads game state.
 
 ## Orientation comparison
 
-Community operation names and API field names are separate:
+The community terms describe the effect on the train.
+The order that the API reports can stay the same even when the physical order changes.
 
-| Community operation | Carriage order | Forward/backward running relative to each vehicle's facing |
+| Operation | Physical order | Travel relative to each carriage's facing |
 | --- | --- | --- |
-| Reverse | Preserved | Switches |
-| Flip | Reversed | Preserved |
+| Reverse | Same | Changes |
+| Flip | Reversed | Same |
 
-The vehicle `reversible` flag is a capability setting, separate from the runtime orientation flags below. With reversible vehicles at both ends, the consist reverses; otherwise it flips. A single unchanged consist therefore cannot exercise both operations.
+The `reversible` setting describes a vehicle's capability.
+In the tests, trains with reversible vehicles at both ends reversed. The other train flipped.
 
-Native probe lines distinguish `apiListReversed` (`CarriageListSystem.CarriageInfo.reversed`) and `apiCarriageReversed` (`Carriage.reversed`). The internal `axisReversed` boolean corrects authored model-root axes; it does not describe either community operation. The motion evaluator converts it into a numeric axis sign.
+Two tests used four carriages each. Both had facing flags `{false, false, false, true}`.
+Each train kept the same carriages before and after its operation.
 
-Each paired test used four carriages with facing flags `{false, false, false, true}` and preserved its consist membership between snapshots:
-
-| Measured API property | Community flip | Community reverse |
+| Observation | Flip | Reverse |
 | --- | --- | --- |
-| Carriage IDs and API list indices | Unchanged | Unchanged |
-| Render `carriagesReversed` and native `Carriage.reversed` | Unchanged | Unchanged |
-| Render `landVehicle.reversed` and native `CarriageInfo.reversed` | Unchanged | Toggled for every carriage |
-| Native carriage offsets | Unchanged | Signs inverted |
+| Carriage IDs and API list indices | Same | Same |
+| Render `carriagesReversed` and native `Carriage.reversed` | Same | Same |
+| Render `landVehicle.reversed` and native `CarriageInfo.reversed` | Same | All flags changed |
+| Native offsets | Same | All signs changed |
 
-The API list indices therefore cannot be assumed to reorder when the community calls an operation a flip. Render `carriagesReversed` uses one-based indices, while `positionInCarriageList` is zero-based. The common consist reversal state is `landVehicle.reversed ~= landVehicle.carriagesReversed[positionInCarriageList + 1]`. Every carriage agreed on this state in the measured pairs: `false` before and after the flip, and `false` then `true` across the reverse.
+The inspector labels `Carriage.reversed` as `apiCarriageReversed` and `CarriageInfo.reversed` as `apiListReversed`.
+The render observations came from a temporary hook that has since been removed.
+The console inspector reports only the native data.
 
-Long-wave motion uses that common state to sign wheel distance in both phase modes. When enabled, the approximate lag is derived from the stable API carriage index. Individual facing converts long-wave roll, pitch, section lag, and longitudinal support offsets into carriage coordinates; it does not change long-wave heave or the short and third waves. The former use of the raw per-carriage `landVehicle.reversed` flag incorrectly gave opposite shared travel directions to opposite-facing vehicles. Orientation is read on each update, including when carriage lag is disabled, without an engine query or a cache refresh. Missing orientation data is reported instead of inventing a facing.
+### How the controller uses orientation
 
-The experimental `MovePath.reverse` reading was `nil` and has been removed from the probe, along with the obsolete custom-state presence checks. Wheel distance also reset during turnarounds, so this orientation correction does not guarantee phase continuity across a distance reset.
+The API position starts at 0. The Lua facing array starts at 1.
+The [controller](../src/swaying_waying/vehicle/transformator.script.tl) calculates the common direction on each update that uses the long wave.
 
-The temporary render orientation probe and its update hook were removed after the mapping was verified in game. General debug logging does not collect per-frame orientation diagnostics. The read-only native spacing inspector remains available for further investigation; the disabled bridge module remains as a guard for old console-history calls.
+```lua
+local facing = landVehicle.carriagesReversed[positionInCarriageList + 1]
+local consistReversed = landVehicle.reversed ~= facing
+```
 
-Use two independent before/after comparisons:
+Every carriage gave the same result in each snapshot.
+The result stayed `false` for the flip and changed from `false` to `true` for the reverse.
 
-1. A mixed consist with reversible vehicles at both ends: inspect normal running, then inspect after a community reverse.
-2. A separate mixed consist that flips: inspect normal running, then inspect after a community flip.
+The common direction determines the sign of wheel distance for the long wave.
+Individual facing sets the direction of long-wave roll, pitch and section offsets.
+Heave keeps its sign. The short and third waves use the original distance.
+The separate `axisReversed` flag corrects model axes.
 
-Keep membership and vehicle facing unchanged within each pair apart from the operation under test. Different consists may be used between pairs; each needs its own baseline. Where possible, include interior vehicles facing in both directions so the readings can distinguish a common travel direction from individual carriage orientation.
+Missing orientation data produces a diagnostic. Wheel distance can reset during a turnaround, so the phase can change abruptly.
 
-At each inspection, let the train move briefly, pause, and run the native `inspect()` command above; no entity ID is needed. Capture `stdout.txt` after the comparison and before restarting the game. This records native observations without changing the sway calculation.
+## Repeat the comparison
+
+Use a different train for each operation. Include carriages that face opposite directions where possible.
+
+1. Let the train move briefly.
+2. Pause the game.
+3. Run the [spacing inspector](#inspect-offsets).
+4. Resume the game.
+5. Reverse or flip the train.
+6. Repeat steps 1–3 without changing the carriages.
+7. Compare the carriage IDs before you compare offsets and flags.
+8. Save the log before you restart the game.
+
+## Disabled custom state bridge
+
+**Do not use `makeCustomEntityUpdateStateCmd` on a carriage without `CUSTOM_STATE`.**
+The command requires an existing component. In the native test, the missing component caused a fatal assertion in `GetComponentDataIndex` on the simulation thread.
+Lua `pcall` cannot catch this asynchronous failure.
+
+The [disabled bridge](../src/swaying_waying/spacing_bridge_probe.tl) keeps the old `test` and `clear` entry points.
+Both raise a Lua error before any game API call. This prevents old console commands from repeating the crash.

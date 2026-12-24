@@ -1,69 +1,164 @@
 # Motion performance
 
+**Memory usage** controls how much history the mod retains.
+The two sampling intervals control how often the mod asks the game for track data.
+These settings affect different parts of the calculation.
+
 ## Memory budgets
 
-The Memory usage setting selects Low (2,048 carriage histories, 10 seconds of inactivity), Standard (8,192, 60 seconds), or High (32,768, five minutes), per Lua context. Track histories have the same limits. Expiration uses game time and removes a bounded number of old entries per tick. A clock rewind resets the timed histories. Standard is the default for existing saves.
+Each Lua context has a carriage history cache and a track history cache.
+The entry limit applies to **each** cache. The game can run several contexts.
+The presets do not limit total game memory.
 
-Recently used entries are protected for one second of game time. When every slot is protected, a miss cannot evict another active carriage. Excess carriages reuse one scratch sample without retaining damping or curvature history, and track-history overflow returns neutral track response without repeating native edge scans. Both conditions are reported once. This avoids the former cyclic-scan cliff where one extra carriage could evict every history on every frame. Increasing the preset raises the retained working-set limit; it does not change motion strengths.
+| Preset | Entries per cache | Inactivity before expiry | Shared wave calculations |
+| --- | ---: | ---: | --- |
+| Low | 2,048 | 10 s | No |
+| Standard (default) | 8,192 | 60 s | Yes |
+| High | 32,768 | 5 min | Yes |
 
-Low also skips optional shared-wave coefficients and uses the equivalent direct evaluator. Irregular-profile coefficients remain cached for retained carriages. Standard and High keep the existing sharing eligibility checks. Memory use depends on active axes, section count, carriage distribution, and the number of Lua contexts; these presets are not whole-process RAM limits.
+The caches use game time. Each protects entries used in the last second.
+A full cache can replace the least recently used unprotected entry.
+Each new time step removes up to eight expired entries per cache. A lookup also removes an expired entry.
+If the clock moves backwards, the caches discard their histories.
 
-A Lua 5.2.4 synthetic check filled each preset with single-section carriages, one shared model, and normal-track history. Moving cases warmed all axes and irregular-profile coefficients in 100-car consists. Retained Lua heap above the shared-module baseline, after garbage collection, was:
+If all entries are protected, the mod logs a warning for the affected cache.
 
-| Preset | Basic carriage and track history | Warm moving state |
-| --- | --- | --- |
+- **Carriage history budget reached** means additional carriages use temporary storage. They retain no damping or curvature history between updates.
+- **Track history budget reached** means additional carriages use the neutral track response. The mod skips track quality queries for them.
+
+If either warning appears, select a higher preset if available. Reload the save.
+A higher preset does not increase the configured sway strength.
+
+### Measured memory use
+
+A Lua 5.2.4 test filled both caches with single-section carriages, one model and normal track.
+The moving case used all axes and trains of 100 carriages.
+The table shows additional Lua memory after garbage collection in one context.
+
+| Preset | Basic histories | Moving carriages with warm caches |
+| --- | ---: | ---: |
 | Low | 5.6 MiB | 10.8 MiB |
 | Standard | 22.4 MiB | 57.1 MiB |
 | High | 89.8 MiB | 228.4 MiB |
 
-These are per-context synthetic measurements at full capacity, excluding native and game memory. Low uses direct evaluation; Standard and High include shared-wave coefficients.
+These measurements exclude shared modules and native game memory.
+The number of sections, active axes and distribution of carriages across contexts affect actual use.
 
-Camera application uses a scoped transaction that copies writable node/child lists and camera metadata while sharing read-only geometry, animations, and unrelated metadata. Models with inherited writable tables retain full graph isolation. Third-party generators keep their full rollback boundary because their writes are not controlled here.
+## Sampling and suspension
 
-In a 1,000-part camera fixture, the number of copied tables with Both cameras selected fell from 6,081 to 4,048, about 33%. A standalone Lua 5.2.4 benchmark with 1,000 carriages, 40 callbacks, and medians of three runs kept moving evaluator times within a few percent of the preceding build. The history clock and retention checks added approximately 0.16 ms per update of 1,000 settled carriages on this machine. These measurements do not measure in-game FPS.
+The [controller](../src/swaying_waying/vehicle/transformator.script.tl) calculates the response once per carriage before it processes the sections.
 
-## Settled vehicles below 5 km/h
+| Input | Default interval | What happens between samples |
+| --- | --- | --- |
+| Curvature | 1 m | The mod reuses the average over 40 m ahead and behind. It updates speed, orientation and damping. |
+| Track quality | 5 m | The mod smooths strength and wave weights over distance with a 30 m exponential length scale. |
 
-Below 5 km/h in either direction, a carriage continues its normal suspension response until procedural amplitude, curve lean, and both response velocities have settled. Subsequent callbacks emit the neutral animation times directly, skipping track response, maintenance response, speed-envelope evaluation, and waveform preparation/evaluation. The original transformator still runs.
+**Frame** requests new data on each update that needs it.
+The mod skips curvature queries below 5 km/h. It takes a new sample on restart or after a clock rewind.
+**Track influence** set to **Off** stops track quality queries independently of curve sampling.
 
-The damping clock remains current during idle callbacks, so reaching 5 km/h after a long stop or crawl still eases into motion. Pauses and clock rewinds retain the existing response semantics. On and Speedless Sway both use this idle shortcut. Speedless Sway targets full procedural amplitude from 5 km/h, with the same time-based damping and distance-based waves; curve lean still uses actual speed. Developer isolation with the speed envelope disabled also retains the 5 km/h cutoff.
+Sway strength and curve lean use a critically damped response with a 0.15 s response parameter.
+From rest, the response reaches about 95% of a step change in 0.36 s of game time.
+Both calculations share one exponential. A pause holds the response. A new history starts at the current target.
+
+### Settled vehicles below 5 km/h
+
+Below 5 km/h, the suspension first returns to neutral in either travel direction.
+Once both responses and their velocities settle, the controller sends neutral animation times directly.
+It skips track, maintenance, speed and wave calculations. The original transformator still runs.
+The damping clock stays current so the vehicle can start to sway gradually after a long stop.
+
+## Motion calculations
+
+Each carriage has a repeatable phase for three waves. The [vehicle profile](../release/docs/en/vehicles.md#vehicle-response) sets the nominal wavelengths.
+The long wave accounts for [travel direction and carriage orientation](native_spacing.md#orientation-comparison).
+Track quality changes the weights of the waves without resetting their phases.
+
+The front and rear supports sample the same vertical profile.
+Their mean gives heave. Their height difference divided by the wheelbase determines pitch.
+The mod uses both heights even when only one vertical effect is active.
+
+| Motion | Base limit before multipliers | Final animation limit |
+| --- | ---: | ---: |
+| Roll | ±1.2° | ±8° including curve lean |
+| Pitch | ±0.2° | ±1° |
+| Heave | ±2 cm | ±10 cm |
+| Curve lean | ±1.5° at 1x | Included in roll |
+
+Track and vehicle factors multiply the sway axes. Curve lean has its own intensity.
+The mod adds lean to roll before it limits the combined angle.
+
+### Irregular profiles
+
+The [irregularity module](../src/swaying_waying/irregularity.tl) uses separate seeds for lateral motion, vertical motion and short-wave spacing.
+The same seed and position give the same result in each context.
+This simulates variation in the ride. It does not measure defects in the track.
+
+- **Amplitude.** The fine and broad cells span half and twice the nominal short wavelength (20 m and 80 m for the default profile).
+  Quintic interpolation keeps slope and curvature continuous. The variation reaches 10% of the normalised range at most and decreases near the limits.
+- **Spacing.** A phase shift of up to 0.08 cycles varies over two and eight short wavelengths.
+  Local wavelength stays within approximately 90–112.5% of nominal. The phase shift cannot accumulate over distance.
+
+The mod stores six sets of coefficients for the centre and the two supports.
+It updates them when the seed or cell changes. With **Roll balance** off, it skips the lateral samples and centre sine.
 
 ## Shared waveform calculations
 
-Long consists can reuse distance-dependent sine/cosine pairs within each Lua context and motion profile. Each carriage retains its individual phase, facing, lag, section geometry, track spectrum, and suspension response. The distance cache is keyed by consist independently of phase selection: the default per-carriage long waves and experimental common consist phase use the same sharing mechanism. Phase rotations are prepared once and reused in place; changing distance does not allocate carriage or section objects. Cached coefficients contain only fixed phase, support geometry, facing, and wave weights. Live short/long spectrum weights are applied during evaluation, so track-response smoothing does not rebuild the coefficients every frame.
+Standard and High can reuse distance calculations for a train with at least 20 carriages.
+This requires pitch or heave, retained history and repeated distance coordinates in the same Lua context.
+The raw and signed distances must match for the same train and profile.
+Otherwise the evaluator calculates waves directly.
 
-Sharing requires enabled secondary motion, at least 20 carriages, and observed reuse of exact raw/signed distance coordinates in that context. Roll-only motion and smaller consists use the direct evaluator because preparation overhead was not amortised in those benchmark cases. Contexts seeing changing inputs without reuse also use direct evaluation. Both paths represent the same waves, with ordinary floating-point rounding differences; neither relies on a leading-carriage update, worker affinity, interpolation, or waveform history.
+Each carriage keeps its own phase, facing, section offsets, support geometry and suspension response.
+The evaluator applies the current track weights after it retrieves the cached coefficients.
+Sharing works in both long-wave phase modes. It does not depend on which carriage updates first.
 
-With irregularity enabled, matching carriages share four distance-dependent trigonometric evaluations for the long and third waves per profile and coordinate pair in a context. With all axes enabled, each section additionally evaluates three sines at the variable short wave's centre and front/rear supports. Direct evaluation needs seven trigonometric evaluations per section. With irregularity disabled, the original six-evaluation shared and direct paths remain available. Static phase construction has a separate initial cost. Disabled waves contribute zero and skip their distance-dependent trigonometry. Geometry and waveform caches use the existing bounded-cache implementation, with capacity limits per motion profile.
+| Active effects | Direct trigonometric calls per section | Calls after sharing starts |
+| --- | ---: | --- |
+| All axes, with irregularity | 7 | 4 per matching distance pair and profile, plus 3 per section |
+| All axes, without irregularity | 6 | 6 per matching distance pair and profile |
+| Roll only, all waves | 3 | Direct calculation |
+| Settled motion | 0 | None |
 
-Curve and track-quality queries have independent sampling intervals. Curve sampling defaults to 1 m; distance intervals reuse only averaged curvature, while speed, orientation, and suspension damping remain current. **Frame** remains available for a fresh curvature query on every update at or above 5 km/h. Track-quality sampling defaults to 5 m. Dropping below 5 km/h and clock rewinds invalidate cached curvature, so resuming motion or rewinding queries fresh geometry.
-
-## Irregular profiles
-
-The lateral and vertical profiles use bounded, deterministic value noise at two spatial scales. Quintic interpolation preserves continuous slope and curvature at cell boundaries. The contribution is proportional to the unused amplitude range, so the existing profile limits remain intact without introducing a clipping step. Front and rear vertical inputs are perturbed separately before deriving their average and difference; both support values are retained even when only pitch or heave is enabled.
-
-The short wave's phase also receives a bounded, smooth displacement from a separate seeded profile. Its derivative remains between 0.889375 and 1.110625 of the nominal phase rate, preserving forward progression and bounding local wavelength to approximately 90–112.5% of nominal. The displacement is a pure function of position, without a phase accumulator. Front and rear support positions are evaluated independently because fixed half-wave rotations would cease to represent the same vertical profile after changing the spacing.
-
-Each active carriage lazily allocates six small coefficient caches and their container, then reuses them across sections and frames. These cover amplitude and spacing at the lateral, front, and rear samples. Each cache holds fine and broad cell coefficients. Seeds and cell coordinates fully determine the cached values; callback order, clock changes, distance jumps, and isolated Lua contexts do not change the resulting profile. There are no extra native queries, random-number generator calls, or allocations on warm moving frames. Settled carriages skip this work entirely.
-
-Setting Roll balance to Off skips lateral amplitude and spacing sampling, the centre sine, and roll blending even while pitch or heave remains active. The direct secondary-motion helper also skips this unused roll work. Both vertical support samples remain necessary for coherent pitch and heave; curve lean is still controlled separately.
+These counts exclude initial phase and geometry calculations. A disabled wave adds no distance-dependent trigonometric calls.
 
 ## Standalone benchmark
 
-Run from the repository root:
+Run the benchmark from the repository root. The optional first argument sets the frame count. The default is 120.
 
 ```sh
-lua scripts/benchmark_motion.lua 250
+lua scripts/benchmark_motion.lua 120
 ```
 
-The script measures 1,000 vehicles, reports median CPU time from three runs, and checks separate roll, heave, and pitch pose checksums. It uses the generated configuration's `carriageLag` mode and prints the selection. The stationary case compares the actual controller's forced full path with its settled shortcut, reusing its capture table. Moving cases compare direct and shared evaluation for 1, 7, 20, and 100 cars per consist in one or ten isolated Lua contexts. Extra cases exercise a spectrum that changes every frame during track-response smoothing and check that roll-only motion bypasses sharing. Geometry/phase caches are warmed before timing. An optional second argument supplies a saved motion module for the direct reference evaluator; its sharing preparation is not called, and it must support the selected phase mode.
+For a comparison with an earlier evaluator, supply a compatible motion module as the second argument.
 
-The review found that folding live spectrum weights into cached coefficients made changing-track cases about 20–27% slower than direct evaluation. Keeping those coefficients fixed removes that rebuild cost. A subsequent run with 250 callbacks per vehicle measured about 62% less Lua controller CPU for settled idle and about 4–13% less evaluator CPU for moving 20/100-car consists, across both steady and changing spectra. Those measurements used the experimental common phase with 20 m carriage lag. Small-consist and roll-only cases retain direct motion maths; their benchmark loops, including eligibility checks, were about 2–3% slower than direct reference loops. Results depend on callback distribution and configuration; this is a tradeoff to assess in the game, not a guaranteed improvement for every vehicle.
+```sh
+lua scripts/benchmark_motion.lua 250 /path/to/baseline-motion.lua
+```
 
-The variable-spacing build was compared with the preceding amplitude-irregularity build on Lua 5.2.4, using 120 callbacks per vehicle, median timings from three runs, and default independent carriage phases. Full-axis evaluation across 1-, 20-, and 100-car consist cases increased from about 0.33 seconds to 0.50–0.51 seconds; roll-only evaluation increased from 0.158 to 0.219 seconds. That adds approximately 1.4 ms per update of 1,000 moving carriages with all axes enabled, or 0.5 ms for roll only. The current evaluator totals approximately 4.1–4.3 ms and 1.8 ms respectively per 1,000-carriage update. The settled path is unchanged. Earlier Lua 5.5 measurements predate the compatibility fix and should not be treated as measurements of this build on the game's Lua version.
+The [benchmark](../scripts/benchmark_motion.lua) prints the generated `carriageLag` mode.
+It uses 1,000 carriages and reports median CPU time from three runs.
+A ratio below 1 means the candidate took less CPU time.
 
-A subsequent review removed unused lateral work when roll strength is zero. Lua 5.2.4 measurements with the same 1,000 vehicles and 120 callbacks, taking medians of five runs, showed 21–22% less evaluator CPU for pitch/heave-only motion in 1- and 100-car consists: approximately 0.9 ms saved per 1,000-carriage update. Full-axis and roll-only timings were effectively unchanged, and each case retained identical before/after pose checksums.
+- The stationary test compares the full controller path with the shortcut for settled carriages.
+- Moving tests compare direct evaluation with the normal selection of direct or shared calculations.
+  They check separate roll, pitch and heave checksums after warming the caches.
+- The steady tests use 1, 7, 20 or 100 carriages per train in one or ten Lua contexts.
+  Additional tests use changing track weights or roll alone.
 
-A separate 10 km sampling check over three carriage seeds and all three motion profiles found less than 0.2% change in RMS strength on each axis relative to the preceding amplitude-irregularity build, with the existing roll, pitch, and heave limits preserved. Nearly 3,000 sampled short-wave cycles ranged from 94.6% to 105.5% of nominal length, averaging 100.002%. These figures describe the synthetic evaluator, not an in-game visual assessment.
+The contexts run in sequence. The benchmark excludes native query costs, rendering, engine scheduling and game frame rate.
 
-These are standalone Lua CPU measurements. The context cases run serially and do not model engine scheduling. Native API calls, rendering, logging, real track transitions, cold-cache costs, and game FPS are not measured. The LOD diagnostic is disabled by the test harness; disable it in the game before collecting performance measurements.
+### Interpreting earlier measurements
+
+In a Lua 5.2.4 test with 120 frames and independent phases, variable spacing increased full-axis time from about 0.33 s to 0.50–0.51 s.
+Roll alone increased from 0.158 s to 0.219 s.
+A later five-run comparison saved about 0.9 ms per 1,000-carriage update by skipping lateral work when roll was off.
+
+A separate 10 km check used three seeds and all three profiles.
+The root mean square strength changed by less than 0.2% on each axis after the spacing change.
+Nearly 3,000 complete short waves measured 94.6–105.5% of nominal length.
+
+An earlier 250-frame test with experimental carriage lag measured a 62% reduction for settled vehicles.
+Sharing saved 4–13% for trains of 20 or 100 carriages in that test.
+Small trains and roll-only cases took about 2–3% longer than the direct reference.
+Results vary with the interpreter, phase mode and distribution of callbacks.
