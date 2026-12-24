@@ -53,6 +53,26 @@ touch "$fixture/tests/example_check.sh"
 export PATH="$fixture/bin:$PATH"
 export TL="$fixture/bin/tl"
 cd "$fixture"
+
+assert_trace_absent() {
+    if grep -qE "$1" trace; then
+        echo "Unexpected validation step matching $1" >&2
+        cat trace >&2
+        exit 1
+    fi
+}
+
+expect_validation_failure() {
+    local message=$1
+    shift
+    : > trace
+    if scripts/validate.sh "$@" > output 2>&1; then
+        echo "$message" >&2
+        exit 1
+    fi
+    assert_trace_absent '^tests$'
+}
+
 printf 'current\n' > src/example.tl
 printf 'current\n' > content/example.lua
 
@@ -68,47 +88,25 @@ grep -q 'Isolation build:' output
 : > trace
 SWAYING_WAYING_TEST_ISOLATION=1 scripts/validate.sh > output 2>&1
 grep -q '^isolation:0$' trace
-! grep -q '^isolation:1$' trace
+assert_trace_absent '^isolation:1$'
 
 for argument in --unknown --check --isolation; do
-    : > trace
-    if scripts/validate.sh "$argument" "$argument" > output 2>&1; then
-        echo 'Validation accepted invalid or repeated arguments' >&2
-        exit 1
-    fi
+    expect_validation_failure 'Validation accepted invalid or repeated arguments' "$argument" "$argument"
     [[ ! -s trace ]]
     grep -q '^Usage:' output
 done
-: > trace
-if scripts/validate.sh --check --generate > output 2>&1; then
-    echo 'Validation accepted conflicting modes' >&2
-    exit 1
-fi
+expect_validation_failure 'Validation accepted conflicting modes' --check --generate
 [[ ! -s trace ]]
 
 printf 'stale\n' > content/example.lua
-: > trace
-if scripts/validate.sh > output 2>&1; then
-    echo 'Validation accepted stale generated code' >&2
-    exit 1
-fi
-! grep -q '^tests$' trace
+expect_validation_failure 'Validation accepted stale generated code'
 grep -q 'Stale generated file' output
 
-: > trace
-if FAIL_CHECK=1 scripts/validate.sh --generate > output 2>&1; then
-    echo 'Validation accepted a failed type check' >&2
-    exit 1
-fi
-! grep -q -E '^generate:|^tests$' trace
+FAIL_CHECK=1 expect_validation_failure 'Validation accepted a failed type check' --generate
+assert_trace_absent '^generate:'
 
 printf 'later\n' > src/z_failure.tl
-: > trace
-if FAIL_SOURCE=src/z_failure.tl scripts/validate.sh --generate > output 2>&1; then
-    echo 'Validation accepted a failed generator' >&2
-    exit 1
-fi
-! grep -q '^tests$' trace
+FAIL_SOURCE=src/z_failure.tl expect_validation_failure 'Validation accepted a failed generator' --generate
 grep -q '^stale$' content/example.lua
 [[ ! -e content/z_failure.lua ]]
 
@@ -116,12 +114,13 @@ scripts/validate.sh --isolation --generate > output 2>&1
 cmp -s src/example.tl content/example.lua
 cmp -s src/z_failure.tl content/z_failure.lua
 grep -q '^isolation:1$' trace
+touch -t 200001010000 content/example.lua
+touch -r content/example.lua timestamp
+scripts/validate.sh --generate > output 2>&1
+[[ ! content/example.lua -nt timestamp ]]
 scripts/validate.sh > output 2>&1
 printf 'orphan\n' > content/orphan.lua
-if scripts/validate.sh > output 2>&1; then
-    echo 'Validation accepted generated Lua without a source' >&2
-    exit 1
-fi
+expect_validation_failure 'Validation accepted generated Lua without a source'
 grep -q 'Generated Lua has no Teal source' output
 rm content/orphan.lua
 
@@ -136,23 +135,15 @@ grep -q '^shared$' shared/runtime.lua
 
 printf 'pending-owned-change\n' > src/example.tl
 printf 'stale-shared\n' > shared/runtime.lua
-: > trace
-if scripts/validate.sh --generate > output 2>&1; then
-    echo 'Validation regenerated a shared runtime through its link' >&2
-    exit 1
-fi
+expect_validation_failure 'Validation regenerated a shared runtime through its link' --generate
 grep -q 'Stale shared Lua:' output
 grep -q '^stale-shared$' shared/runtime.lua
 grep -q '^current$' content/example.lua
-! grep -q '^tests$' trace
 cp shared/source.tl shared/runtime.lua
 
 rm content/shared.lua
 cp shared/runtime.lua content/shared.lua
-if scripts/validate.sh --generate > output 2>&1; then
-    echo 'Validation accepted an unpaired shared source link' >&2
-    exit 1
-fi
+expect_validation_failure 'Validation accepted an unpaired shared source link' --generate
 grep -q 'matching source and runtime links' output
 rm content/shared.lua
 ln -s ../shared/runtime.lua content/shared.lua
@@ -160,20 +151,13 @@ scripts/validate.sh --generate > output 2>&1
 grep -q '^pending-owned-change$' content/example.lua
 
 ln -s ../shared/missing.lua content/broken.lua
-: > trace
-if scripts/validate.sh > output 2>&1; then
-    echo 'Validation accepted a broken source/runtime link' >&2
-    exit 1
-fi
+expect_validation_failure 'Validation accepted a broken source/runtime link'
 grep -q 'Broken source/runtime link:' output
 [[ ! -s trace ]]
 rm content/broken.lua
 
 ln -s ../shared/runtime.lua content/shared_orphan.lua
-if scripts/validate.sh > output 2>&1; then
-    echo 'Validation accepted a linked runtime without a source' >&2
-    exit 1
-fi
+expect_validation_failure 'Validation accepted a linked runtime without a source'
 grep -q 'Generated Lua has no Teal source: content/shared_orphan.lua' output
 
 motion_fixture="$fixture/motion"

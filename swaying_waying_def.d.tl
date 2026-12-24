@@ -46,13 +46,15 @@ global record SwayingWaying
     record Values
         clamp: function(number, number, number): number
         asTable: function(any): RawTable | nil
+        optionalTable: function(RawTable, string): RawTable | nil
         asArray: function(any): {any} | nil
         nodeSuffix: function(string): string
+        finite: function(any): boolean
         nonnegative: function(any): boolean
         nonnegativeInteger: function(any): boolean
         wheelbase: function(any): boolean
         positiveInteger: function(any): integer | nil
-        arraySize: function(RawTable): integer | nil
+        arraySize: function(any): integer | nil
     end
 
     record PlacementExtent
@@ -206,6 +208,10 @@ global record SwayingWaying
     end
 
     record MemoryPolicy
+        modes: {MemoryUsage}
+        defaultIndex: integer
+        defaultMode: MemoryUsage
+        resolve: function(MemoryUsage | nil): MemoryUsage
         budget: function(MemoryUsage | nil): MemoryBudget
     end
 
@@ -285,11 +291,7 @@ global record SwayingWaying
         positions: {CameraDescriptor}
     end
 
-    record HudPoint
-        x: number
-        y: number
-        z: number
-    end
+    type HudPoint = Vector3
 
     record CameraHudPolicy
         read: function(any): CameraHudMetadata | nil
@@ -425,6 +427,7 @@ global record SwayingWaying
 
     record ModelNodes
         get: function(any): ModelNode | nil
+        lodRoot: function(any): ModelNode | nil
         preorder: function(ModelNode): {ModelNode}, {string: integer}
         validate: function(any, ?{ModelNode: NodeIndex}): {ModelNode: {string: integer}}
         identity: function(number): {number}
@@ -432,8 +435,11 @@ global record SwayingWaying
         multiply: function({number}, {number}): {number}
         inverse: function({number}): {number} | nil
         validTransform: function(any): boolean
+        validPose: function(any): boolean
+        worldTransform: function(ModelNode, NodeIndex): {number}
         name: function(ModelNode, string): string
         hasContent: function(ModelNode): boolean
+        childBranches: function({ModelNode}, {ModelNode: boolean}): boolean, boolean
         countNamed: function(any, string, integer): integer
         ensureAttachmentAnchor: function(ModelNode, string)
         ensureMotionAnchor: function(ModelNode, number, WrappedNode)
@@ -472,6 +478,7 @@ global record SwayingWaying
 
     record ModelReferences
         seats: function(RawTable): {any}
+        visitCargo: function(RawTable, function(RawTable): boolean): boolean
         resolveIndexed: function(RawTable)
         placements: function(RawTable): {ModelReference}
         collect: function(RawTable): {ModelReference}
@@ -611,6 +618,7 @@ global record SwayingWaying
     record RuntimeConfig
         read: function(TransformatorParams): ModelRuntimeConfig
         validate: function(ModelRuntimeConfig): Config
+        usesSecondaryAnimations: function(Config): boolean
     end
 
     record RuntimeState
@@ -868,7 +876,26 @@ global record SwayingWaying
         computeEmittedModelsFn: ComputeEmittedModelsFn | nil
     end
 
+    enum ScriptKey
+        "train"
+        "tilting"
+        "tram"
+        "any"
+    end
+
+    record ScriptReference
+        fileName: string
+        params: RawTable
+    end
+
+    record TransformatorConfig
+        updateScript: ScriptReference
+        updateParticleSystemScript: ScriptReference
+        getEmittableModelsScript: ScriptReference | nil
+        computeEmittedModelsScript: ScriptReference | nil
+    end
+
     record TransformatorConfigFactory
-        create: function(string): any
+        create: function(ScriptKey): TransformatorConfig
     end
 end

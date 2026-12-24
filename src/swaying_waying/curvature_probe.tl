@@ -7,6 +7,7 @@ end
 
 local logger = ug_require("apasz_swaying_waying::/swaying_waying/logger.lua") as SwayingWaying.Logger
 
+local values = ug_require("apasz_swaying_waying::/swaying_waying/values.lua") as SwayingWaying.Values
 local MAX_CARRIAGES = 4
 local MAX_SAMPLES = 256
 local SAMPLE_INTERVAL_MS = 100
@@ -42,7 +43,7 @@ local function numberText(value: any): string
     if value == nil then
         return "unavailable"
     end
-    if type(value) == "number" and (value as number) > -math.huge and (value as number) < math.huge then
+    if values.finite(value) then
         return string.format("%.9g", value as number)
     end
     return "invalid(" .. tostring(value) .. ")"

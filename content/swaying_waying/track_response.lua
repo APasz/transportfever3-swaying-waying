@@ -43,12 +43,15 @@ end
 
 local function interpolate(value, lowerValue, upperValue, lowerFactor, upperFactor)
 	local ratio = smoothStep((value - lowerValue) / (upperValue - lowerValue))
-
 	return lowerFactor + (upperFactor - lowerFactor) * ratio
 end
 
+local function validSpeedLimit(speedLimit)
+	return speedLimit > 0.0 and speedLimit < math.huge
+end
+
 local function speedLimitFactor(speedLimit)
-	if speedLimit ~= speedLimit or speedLimit <= 0.0 or speedLimit == math.huge then
+	if not validSpeedLimit(speedLimit) then
 		return 1.0
 	elseif speedLimit <= SLOW_TRACK_SPEED then
 		return constants.ROUGH_FACTOR
@@ -135,13 +138,10 @@ local function baseEdgeInfo(landVehicleApi, edgeOffset)
 		)
 		return nil
 	end
-	if result == nil then
-		return nil
-	end
 	return result
 end
 
-local function vehicleEdgeInfo(landVehicleApi, offset)
+local function speedLimitAt(landVehicleApi, offset)
 	local succeeded, result = pcall(landVehicleApi.getVehicleEdgeInfo, landVehicleApi, offset)
 
 	if not succeeded then
@@ -157,7 +157,12 @@ local function vehicleEdgeInfo(landVehicleApi, offset)
 	if result == nil then
 		return nil
 	end
-	return result
+	local limit = (result).speedLimit
+	if not validation.finite(limit) then
+		logger.warnOnce("track-speed-invalid", "Ignoring invalid track speed limit: " .. tostring(limit))
+		return nil
+	end
+	return limit
 end
 
 local function isValidBaseEdge(info)
@@ -165,7 +170,7 @@ local function isValidBaseEdge(info)
 end
 
 local function isNormalWay(info)
-	return isValidBaseEdge(info) and info.onBaseEdge and info.baseEdgeType == 0
+	return info.onBaseEdge and info.baseEdgeType == 0
 end
 
 local function sampledSpeedLimit(landVehicleApi, direction, lowerDistance, upperDistance)
@@ -173,16 +178,15 @@ local function sampledSpeedLimit(landVehicleApi, direction, lowerDistance, upper
 	for sampleIndex = 0, 2 do
 		local ratio = sampleIndex / 2.0
 		local distance = lowerDistance + (upperDistance - lowerDistance) * ratio
-		local info = vehicleEdgeInfo(landVehicleApi, direction * distance)
-		if info ~= nil then
-			best = math.max(best, (info).speedLimit)
+		local speed = speedLimitAt(landVehicleApi, direction * distance)
+		if speed ~= nil and speed > best then
+			best = speed
 		end
 	end
 	return best
 end
 
 local function adjacentNormalTrack(landVehicleApi, current, direction)
-	local currentLength = math.max(current.length, 0.0)
 	local interveningLength = 0.0
 	for edgeDistance = 1, MAX_EDGE_SCAN_COUNT do
 		local edgeOffset = direction * edgeDistance
@@ -191,25 +195,23 @@ local function adjacentNormalTrack(landVehicleApi, current, direction)
 			return nil
 		end
 		local present = candidate
-		if not isValidBaseEdge(present) then
+		if not isValidBaseEdge(present) or not validation.nonnegative(present.length) then
 			return nil
 		end
 		if isNormalWay(present) then
-			local lowerDistance = interveningLength + math.min(NORMAL_EDGE_SAMPLE_INSET, present.length * 0.5)
-			local upperDistance = interveningLength
-				+ currentLength
-				+ math.min(NORMAL_EDGE_SAMPLE_INSET, present.length * 0.5)
+			local inset = math.min(NORMAL_EDGE_SAMPLE_INSET, present.length * 0.5)
+			local lowerDistance = interveningLength + inset
+			local upperDistance = interveningLength + current.length + inset
 			local speedLimit = sampledSpeedLimit(landVehicleApi, direction, lowerDistance, upperDistance)
-
-			if speedLimit ~= speedLimit or speedLimit <= 0.0 or speedLimit == math.huge then
+			if not validSpeedLimit(speedLimit) then
 				return nil
 			end
 			return {
 				speedLimit = speedLimit,
-				categories = present.streetCategories or {},
+				categories = present.streetCategories,
 			}
 		end
-		interveningLength = interveningLength + math.max(present.length, 0.0)
+		interveningLength = interveningLength + present.length
 		if interveningLength > MAX_EDGE_SCAN_DISTANCE then
 			return nil
 		end
@@ -233,19 +235,12 @@ end
 local function newTrackState(purchaseTime)
 	return {
 		purchaseTime = purchaseTime,
-		hasNormal = false,
-		normalSpeedLimit = 0.0,
 		normalFactor = 1.0,
-		hasOutput = false,
 		outputFactor = 1.0,
 		outputShortWeight = NEUTRAL_SHORT_WEIGHT,
 		distance = 0.0,
-		sampleDistance = 0.0,
-		hasTarget = false,
 		targetFactor = 1.0,
 		targetShortWeight = NEUTRAL_SHORT_WEIGHT,
-		inferenceFailed = false,
-		inferenceDistance = 0.0,
 	}
 end
 
@@ -266,80 +261,56 @@ local function stateFor(carriageEntity, purchaseTime)
 	return created
 end
 
+local function rememberNormalTrack(state, speedLimit, categories)
+	local automatic = speedLimitFactor(speedLimit)
+	state.normalBaseFactor = automatic
+	state.normalFactor = categoryFactor(categories, automatic)
+end
+
 local function targetFactor(landVehicleApi, state, distance)
 	local currentBase = baseEdgeInfo(landVehicleApi, 0)
-	local currentVehicle = nil
-	if currentBase ~= nil and isNormalWay(currentBase) then
-		currentVehicle = vehicleEdgeInfo(landVehicleApi, 0.0)
-		if currentVehicle ~= nil and (currentVehicle).speedLimit > 0.0 then
-			local speedLimit = (currentVehicle).speedLimit
-			local resolved = categoryFactor((currentBase).streetCategories, speedLimitFactor(speedLimit))
-
-			state.hasNormal = true
-			state.normalSpeedLimit = speedLimit
-			state.normalFactor = resolved
-			return resolved
-		end
-	end
-
-	local currentCategories = nil
+	local categories = nil
 	if currentBase ~= nil and isValidBaseEdge(currentBase) then
-		currentCategories = (currentBase).streetCategories
-	end
-	if state.hasNormal then
-		local resolved, hasOverride = categoryFactor(currentCategories, speedLimitFactor(state.normalSpeedLimit))
-
-		if hasOverride then
-			return resolved
-		end
-		return state.normalFactor
-	end
-
-	if
-		currentBase ~= nil
-		and isValidBaseEdge(currentBase)
-		and (
-			not state.inferenceFailed
-			or math.abs(distance - state.inferenceDistance) >= FAILED_INFERENCE_RETRY_DISTANCE
-		)
-	then
-		state.inferenceDistance = distance
-		local inferred = inferredNormalTrack(landVehicleApi, currentBase)
-
-		state.inferenceFailed = inferred == nil
-		if inferred ~= nil then
-			local present = inferred
-			local inferredFactor = categoryFactor(present.categories, speedLimitFactor(present.speedLimit))
-
-			state.hasNormal = true
-			state.normalSpeedLimit = present.speedLimit
-			state.normalFactor = inferredFactor
-			local resolved, hasOverride = categoryFactor(currentCategories, speedLimitFactor(present.speedLimit))
-
-			if hasOverride then
-				return resolved
+		local edge = currentBase
+		categories = edge.streetCategories
+		local failedAt = state.failedInferenceDistance
+		if isNormalWay(edge) then
+			local speed = speedLimitAt(landVehicleApi, 0.0)
+			if speed ~= nil and speed > 0.0 then
+				rememberNormalTrack(state, speed, categories)
+				return state.normalFactor
+			elseif state.normalBaseFactor == nil then
+				return (categoryFactor(categories, 1.0))
 			end
-			return inferredFactor
+		elseif
+			state.normalBaseFactor == nil
+			and validation.nonnegative(edge.length)
+			and (failedAt == nil or math.abs(distance - failedAt) >= FAILED_INFERENCE_RETRY_DISTANCE)
+		then
+			local inferred = inferredNormalTrack(landVehicleApi, edge)
+			if inferred == nil then
+				state.failedInferenceDistance = distance
+			else
+				local track = inferred
+				rememberNormalTrack(state, track.speedLimit, track.categories)
+			end
 		end
 	end
 
-	if currentVehicle == nil then
-		currentVehicle = vehicleEdgeInfo(landVehicleApi, 0.0)
+	local automatic = state.normalBaseFactor
+	if automatic ~= nil then
+		local resolved, overridden = categoryFactor(categories, automatic)
+		return overridden and resolved or state.normalFactor
 	end
-	if currentVehicle ~= nil then
-		local speedLimit = (currentVehicle).speedLimit
-		local resolved = categoryFactor(currentCategories, speedLimitFactor(speedLimit))
-
-		return resolved
-	end
-	return 1.0
+	local speed = speedLimitAt(landVehicleApi, 0.0)
+	return (categoryFactor(categories, speedLimitFactor(speed or 0.0)))
 end
 
 local function response(landVehicleApi, carriageEntity, purchaseTime, distance, samplingDistance, time, memoryUsage)
 	assert(distance > -math.huge and distance < math.huge, "Invalid track sampling distance")
 	assert(samplingDistance >= 0.0 and samplingDistance < math.huge, "Invalid track sampling interval")
 	if time ~= nil then
-		local mode = memoryUsage or "Standard"
+		local mode = memoryUsage or memory.defaultMode
 		if mode ~= selectedMemory then
 			local budget = memory.budget(mode)
 			cache.configure(trackStates, budget.carriages, budget.retention)
@@ -352,16 +323,15 @@ local function response(landVehicleApi, carriageEntity, purchaseTime, distance, 
 		return 1.0, NEUTRAL_SHORT_WEIGHT
 	end
 	local state = candidate
-	if not state.hasTarget or math.abs(distance - state.sampleDistance) >= samplingDistance then
+	local sampledAt = state.sampleDistance
+	if sampledAt == nil or math.abs(distance - sampledAt) >= samplingDistance then
 		state.targetFactor = targetFactor(landVehicleApi, state, distance)
 		state.targetShortWeight = shortWeightForFactor(state.targetFactor)
 		state.sampleDistance = distance
-		state.hasTarget = true
 	end
 	local target = state.targetFactor
 	local targetShortWeight = state.targetShortWeight
-	if not state.hasOutput then
-		state.hasOutput = true
+	if sampledAt == nil then
 		state.outputFactor = target
 		state.outputShortWeight = targetShortWeight
 	elseif
@@ -378,9 +348,7 @@ local function response(landVehicleApi, carriageEntity, purchaseTime, distance, 
 end
 
 local function factor(landVehicleApi, carriageEntity, purchaseTime, distance, samplingDistance)
-	local outputFactor = response(landVehicleApi, carriageEntity, purchaseTime, distance, samplingDistance, nil, nil)
-
-	return outputFactor
+	return (response(landVehicleApi, carriageEntity, purchaseTime, distance, samplingDistance, nil, nil))
 end
 
 local function combinedFactor(trackFactor, vehicleFactor)
@@ -388,10 +356,8 @@ local function combinedFactor(trackFactor, vehicleFactor)
 end
 
 local function applyInfluence(responseFactor, shortWeight, influence)
-	local presentInfluence = clamp(influence, 0.0, MAX_TRACK_INFLUENCE)
-
-	return 1.0 + (responseFactor - 1.0) * presentInfluence,
-		NEUTRAL_SHORT_WEIGHT + (shortWeight - NEUTRAL_SHORT_WEIGHT) * presentInfluence
+	local scale = clamp(influence, 0.0, MAX_TRACK_INFLUENCE)
+	return 1.0 + (responseFactor - 1.0) * scale, NEUTRAL_SHORT_WEIGHT + (shortWeight - NEUTRAL_SHORT_WEIGHT) * scale
 end
 
 local module = {

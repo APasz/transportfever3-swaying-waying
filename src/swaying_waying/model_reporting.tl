@@ -4,7 +4,7 @@ local validation = ug_require("apasz_swaying_waying::/swaying_waying/values.lua"
 local policy = ug_require("apasz_swaying_waying::/swaying_waying/model_policy.lua") as SwayingWaying.ModelPolicy
 local dynamicTable = validation.asTable
 local validLodDistance = validation.nonnegative
-local animationFile = policy.animationFile
+local bindings = ug_require("apasz_swaying_waying::/swaying_waying/animation_bindings.lua") as SwayingWaying.AnimationBindings
 local type DynamicTable = SwayingWaying.RawTable
 local type NameMap = {string: string}
 local type StringSet = {string: boolean}
@@ -24,15 +24,11 @@ end
 
 local MOTION_NODE_PREFIX = constants.SWAY_NODE .. "_"
 
-local MOTION_NODE_ANIMATION_FILES: NameMap = {
-    [constants.SWAY_ANIMATION] = constants.BASE_TILT_ANIMATION,
-    [constants.HEAVE_ANIMATION] = constants.HEAVE_ANIMATION_FILE,
-}
-for index = 1, constants.MAX_SECTION_COUNT do
-    MOTION_NODE_ANIMATION_FILES[constants.SWAY_SECTION_ANIMATION_PREFIX .. index] =
-        constants.BASE_TILT_ANIMATION
-    MOTION_NODE_ANIMATION_FILES[constants.HEAVE_SECTION_ANIMATION_PREFIX .. index] =
-        constants.HEAVE_ANIMATION_FILE
+local MOTION_NODE_ANIMATION_FILES: NameMap = {}
+for index = 0, constants.MAX_SECTION_COUNT do
+    local names = bindings.get(index, true)
+    MOTION_NODE_ANIMATION_FILES[names.roll] = constants.BASE_TILT_ANIMATION
+    MOTION_NODE_ANIMATION_FILES[names.heave as string] = constants.HEAVE_ANIMATION_FILE
 end
 
 local function hasMotionAnimation(node: ModelNode): boolean
@@ -43,7 +39,7 @@ local function hasMotionAnimation(node: ModelNode): boolean
     for name, value in pairs(animations as DynamicTable) do
         if type(name) == "string" then
             local fileName = MOTION_NODE_ANIMATION_FILES[name as string]
-            if fileName ~= nil and animationFile(value) == fileName then
+            if fileName ~= nil and policy.animationFile(value) == fileName then
                 return true
             end
         end
@@ -212,8 +208,7 @@ local function create(logger: SwayingWaying.Logger, detailed: boolean): SwayingW
             return
         end
         for lodIndex = 1, activeCount do
-            local lod = dynamicTable(lods[lodIndex])
-            local root = lod ~= nil and nodes.get((lod as DynamicTable).node) or nil
+            local root = nodes.lodRoot(lods[lodIndex])
             logActiveLod(diagnostics, lodIndex, lods[lodIndex], root, nil, 0, failure)
         end
         logInactiveLods(diagnostics, lods, activeCount)

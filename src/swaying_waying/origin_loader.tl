@@ -9,8 +9,6 @@ local logger = ug_require(
 
 local type DynamicTable = SwayingWaying.RawTable
 
-
-
 local record LoadedResource
     fileName: string
     value: DynamicTable | nil
@@ -21,7 +19,14 @@ end
 local resources: {string: LoadedResource} = {}
 local origins: {string: SwayingWaying.Origin} = {}
 local failed: {string: boolean} = {}
-local CALLBACK_FIELDS: {string} = {
+local enum CallbackField
+    "updateScript"
+    "updateParticleSystemScript"
+    "getEmittableModelsScript"
+    "computeEmittedModelsScript"
+end
+
+local CALLBACK_FIELDS: {CallbackField} = {
     "updateScript", "updateParticleSystemScript", "getEmittableModelsScript", "computeEmittedModelsScript",
 }
 
@@ -133,7 +138,7 @@ end
 
 local function callbackFrom(
     config: DynamicTable,
-    fieldName: string,
+    fieldName: CallbackField,
     transformatorFile: string
 ): any, any, boolean
     if config[fieldName] == nil then
@@ -144,34 +149,40 @@ local function callbackFrom(
         return nil, {}, false
     end
     local presentConfig = callbackConfig as DynamicTable
-    local capture = type(presentConfig.params) == "table"
-        and presentConfig.params
-        or {}
+    local capture = dynamicTable(presentConfig.params) or {}
     local reference = presentConfig.fileName
     local callback = type(reference) == "string"
         and scriptFunction(reference as string, transformatorFile)
         or nil
     if type(callback) ~= "function" then
-        logger.warnOnce(
-            "missing-transformator-callback:"
-                .. transformatorFile
-                .. ":"
-                .. fieldName,
-            "Could not load "
-                .. fieldName
-                .. " from original transformator "
-                .. transformatorFile
-        )
+        logger.warnOnce("missing-transformator-callback:" .. transformatorFile .. ":" .. fieldName,
+            "Could not load " .. fieldName .. " from original transformator " .. transformatorFile)
         return nil, capture, false
     end
     return callback, capture, true
 end
 
-local function get(
-    name: string,
-    modelFile: string,
-    carrier: SwayingWayingCarrier
-): SwayingWaying.Origin | nil
+local function resolveCallbacks(config: DynamicTable, fileName: string): SwayingWaying.Origin | nil
+    local update, capture, updateValid = callbackFrom(config, "updateScript", fileName)
+    if not updateValid then return nil end
+    local particles, particlesCapture, particlesValid = callbackFrom(config, "updateParticleSystemScript", fileName)
+    local discover, discoverCapture, discoveryValid = callbackFrom(config, "getEmittableModelsScript", fileName)
+    local emit, emitCapture, emissionValid = callbackFrom(config, "computeEmittedModelsScript", fileName)
+    if not (particlesValid and discoveryValid and emissionValid) then return nil end
+
+    return {
+        update = update as UpdateFn | nil,
+        capture = capture,
+        particles = particles as UpdateParticleSystemFn | nil,
+        particlesCapture = particlesCapture,
+        getEmittableModels = discover as GetEmittableModelsFn | nil,
+        getEmittableModelsCapture = discoverCapture,
+        computeEmittedModels = emit as ComputeEmittedModelsFn | nil,
+        computeEmittedModelsCapture = emitCapture,
+    }
+end
+
+local function get(name: string, modelFile: string, carrier: SwayingWayingCarrier): SwayingWaying.Origin | nil
     local key = name .. "|" .. modelFile .. "|" .. carrier
     local cached = origins[key]
     if cached ~= nil then
@@ -182,50 +193,12 @@ local function get(
         return nil
     end
     for _, transformatorFile in ipairs(paths.trfCandidates(name, modelFile)) do
-        local config = dynamicTable(transformatorConfig(loadResource(transformatorFile)))
+        local config = transformatorConfig(loadResource(transformatorFile))
         if config ~= nil then
-            local presentConfig = config as DynamicTable
-            local update, updateCapture, updateValid = callbackFrom(
-                presentConfig,
-                "updateScript",
-                transformatorFile
-            )
-            if updateValid then
-                local particleUpdate, particleCapture, particlesValid = callbackFrom(
-                    presentConfig,
-                    "updateParticleSystemScript",
-                    transformatorFile
-                )
-                local getEmittableModels, getEmittableModelsCapture, discoveryValid = callbackFrom(
-                    presentConfig,
-                    "getEmittableModelsScript",
-                    transformatorFile
-                )
-                local computeEmittedModels, computeEmittedModelsCapture, emissionValid = callbackFrom(
-                    presentConfig,
-                    "computeEmittedModelsScript",
-                    transformatorFile
-                )
-                local origin: SwayingWaying.Origin = {
-                    update = type(update) == "function" and update as UpdateFn or nil,
-                    capture = updateCapture,
-                    particles = type(particleUpdate) == "function"
-                        and particleUpdate as UpdateParticleSystemFn
-                        or nil,
-                    particlesCapture = particleCapture,
-                    getEmittableModels = type(getEmittableModels) == "function"
-                        and getEmittableModels as GetEmittableModelsFn
-                        or nil,
-                    getEmittableModelsCapture = getEmittableModelsCapture,
-                    computeEmittedModels = type(computeEmittedModels) == "function"
-                        and computeEmittedModels as ComputeEmittedModelsFn
-                        or nil,
-                    computeEmittedModelsCapture = computeEmittedModelsCapture,
-                }
-                if particlesValid and discoveryValid and emissionValid then
-                    origins[key] = origin
-                    return origin
-                end
+            local origin = resolveCallbacks(config as DynamicTable, transformatorFile)
+            if origin ~= nil then
+                origins[key] = origin as SwayingWaying.Origin
+                return origin
             end
         end
     end

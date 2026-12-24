@@ -9,11 +9,10 @@ local function fixture(debugEnabled)
 		return constructor(name, enabled)
 	end
 	local logger = harness.require("apasz_swaying_waying::/swaying_waying/logger.lua")
-	assert(calls == 1, "the mod creates its logger through the shared factory")
-	assert(
-		harness.require("apasz_swaying_waying::/swaying_waying/logger.lua") == logger,
-		"all callers in a Lua context share one logger and warning ledger"
-	)
+	harness.require("apasz_swaying_waying::/swaying_waying/model_modifier.lua")
+	harness.require("apasz_swaying_waying::/swaying_waying/runtime_state.lua")
+	harness.require("apasz_swaying_waying::/swaying_waying/track_response.lua")
+	assert(calls == 1, "model and runtime modules share one logger per Lua context")
 	return harness, logger
 end
 
@@ -54,8 +53,12 @@ do
 	first.overrides["apasz_swaying_waying::/swaying_waying/logging_config.lua"] = true
 	local second = contexts.new()
 	local firstLogger = first.require("apasz_swaying_waying::/swaying_waying/logger.lua")
+	local secondLogger = second.require("apasz_swaying_waying::/swaying_waying/logger.lua")
 	firstLogger.debug("first context")
 	assert(#first.verbose == 1 and #second.verbose == 0, "lazy imports and log output stay in their own context")
+	firstLogger.warnOnce("recurring", "first")
+	secondLogger.warnOnce("recurring", "second")
+	assert(#first.warnings == 1 and #second.warnings == 1, "warning keys are local to each context")
 end
 
 do

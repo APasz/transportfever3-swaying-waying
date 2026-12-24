@@ -15,12 +15,27 @@ for key = 4, 100 do
 	assert(cache.get(values, 1).history == 1.1, "a frequently used entry survives sustained cache pressure")
 end
 assert(values.count == 2, "storage remains bounded")
+local ordered = cache.create(3)
+for key = 1, 3 do
+	cache.put(ordered, key, key)
+end
+cache.put(ordered, 2, "updated")
+cache.configure(ordered, 1, 1000)
+assert(ordered.count == 1 and cache.get(ordered, 2) == "updated", "writes promote middle entries before shrinking")
 local strings = cache.create(1)
 cache.put(strings, "model-a", false)
 assert(cache.get(strings, "model-a") == false, "false is a cached value")
 cache.put(strings, "model-b", true)
 assert(cache.get(strings, "model-a") == nil and cache.get(strings, "model-b") == true)
 assert(not pcall(cache.create, 0), "invalid capacities fail explicitly")
+do
+	local full = cache.create(1)
+	cache.put(full, "original", 1)
+	assert(not pcall(cache.put, full, nil, 2))
+	assert(not pcall(cache.put, full, 0 / 0, 2))
+	assert(full.count == 1 and cache.get(full, "original") == 1, "invalid keys cannot evict a valid entry")
+	assert(cache.put(full, "next", 3) and cache.get(full, "next") == 3, "failed writes leave the cache usable")
+end
 local timed = cache.create(16)
 cache.configure(timed, 16, 1000)
 cache.advance(timed, 0)

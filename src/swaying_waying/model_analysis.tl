@@ -3,7 +3,6 @@ local logger = ug_require("apasz_swaying_waying::/swaying_waying/logger.lua") as
 local nodes = ug_require("apasz_swaying_waying::/swaying_waying/model_nodes.lua") as SwayingWaying.ModelNodes
 local validation = ug_require("apasz_swaying_waying::/swaying_waying/values.lua") as SwayingWaying.Values
 local compatibility = ug_require("apasz_swaying_waying::/swaying_waying/model_compatibility.lua") as SwayingWaying.ModelCompatibility
-local dynamicTable = validation.asTable
 local validWheelbase = validation.wheelbase
 local type DynamicTable = SwayingWaying.RawTable
 local type ModelNode = SwayingWaying.ModelNode
@@ -69,8 +68,7 @@ end
 local function build(lods: {any}, names: StringSet, placements: StringSet): Indices
     local result: Indices = {}
     for _, value in ipairs(lods) do
-        local lod = dynamicTable(value)
-        local root = lod ~= nil and nodes.get((lod as DynamicTable).node) or nil
+        local root = nodes.lodRoot(value)
         if root ~= nil and result[root as ModelNode] == nil then
             local index: SwayingWaying.NodeIndex = {
                 names = {}, parents = {}, axles = {}, swayable = {}, rigid = {}, seen = {}, hasSkin = false,
@@ -132,10 +130,7 @@ local function activeLodRoots(
 ): {ModelNode} | nil
     local roots: {ModelNode} = {}
     for lodIndex = 1, activeCount do
-        local lod = dynamicTable(lods[lodIndex])
-        local root = lod ~= nil
-            and nodes.get((lod as DynamicTable).node)
-            or nil
+        local root = nodes.lodRoot(lods[lodIndex])
         if root == nil then
             logger.warnOnce(
                 "missing-root:" .. fileName,
@@ -169,60 +164,26 @@ local function collectBodyTargets(
     if children == nil then
         return
     end
-    local hasAxleBranch = false
-    local hasFreeBranch = nodes.hasContent(node)
-    for _, child in ipairs(children as {ModelNode}) do
-        if axleBranches[child] == true then
-            hasAxleBranch = true
-        else
-            hasFreeBranch = true
-        end
-    end
-    if not isRoot
-        and not compatibility.isBodyContainer(nodeName)
-        and nodeName ~= ""
-        and hasAxleBranch
-        and hasFreeBranch
+    local hasAxleBranch, hasFreeChild = nodes.childBranches(children as {ModelNode}, axleBranches)
+    if not hasAxleBranch then return end
+    if not isRoot and nodeName ~= "" and not compatibility.isBodyContainer(nodeName)
+        and (hasFreeChild or nodes.hasContent(node))
     then
         targets[nodeName] = true
         return
     end
-
-    if hasAxleBranch then
-        for _, child in ipairs(children as {ModelNode}) do
-            if axleBranches[child] == true then
-                collectBodyTargets(
-                    child,
-                    names,
-                    axleBranches,
-                    targets,
-                    false,
-                    depth + 1
-                )
-            end
+    for _, child in ipairs(children as {ModelNode}) do
+        if axleBranches[child] then
+            collectBodyTargets(child, names, axleBranches, targets, false, depth + 1)
         end
     end
 end
 
-local function detectedBodyTargets(
-    root: ModelNode,
-    names: StringSet,
-    indices: Indices
-): StringSet
+local function detectedBodyTargets(root: ModelNode, names: StringSet, indices: Indices): StringSet
     local detected: StringSet = {}
-    if next(names) == nil then
-        return detected
+    if next(names) ~= nil then
+        collectBodyTargets(root, names, indices[root].axles, detected, true, 0)
     end
-
-    local axleBranches = indices[root].axles
-    collectBodyTargets(
-        root,
-        names,
-        axleBranches,
-        detected,
-        true,
-        0
-    )
     return detected
 end
 

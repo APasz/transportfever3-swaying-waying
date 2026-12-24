@@ -52,5 +52,13 @@ local function validate(value)
 	return resolved
 end
 
-local module = { read = read, validate = validate }
+local function usesSecondaryAnimations(config)
+	return config.pitchBalance > 0.0 or config.heaveBalance > 0.0
+end
+
+local module = {
+	read = read,
+	validate = validate,
+	usesSecondaryAnimations = usesSecondaryAnimations,
+}
 return module

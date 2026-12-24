@@ -16,6 +16,38 @@ assertions.equal(secondRoot.mesh, "body.msh", "skipping preserves the complete o
 assertions.equal(partial.metadata.transformatorConfig, originalConfig, "skipping preserves authored configuration")
 assert(#harness.warnings > 0, "unsafe adaptation reports a reason")
 
+do
+	local policy = harness.require("apasz_swaying_waying::/swaying_waying/model_policy.lua")
+	local empty = policy.placement({})
+	local defaultHeight = policy.pivot({})
+	local defaultWheelbase = policy.wheelbase({}, empty)
+	for _, invalid in ipairs({ math.huge, 0 / 0, -math.huge }) do
+		local model = { boundingInfo = { bbMin = { 0, 0, 0 }, bbMax = { invalid, 1, invalid } } }
+		assert(policy.pivot(model) == defaultHeight, "non-finite model heights must not select a pivot limit")
+		assert(policy.wheelbase(model, empty) == defaultWheelbase, "non-finite model lengths cannot set wheelbase")
+	end
+	local model = models.rail({ 120, 400, 1400 })
+	model.metadata.swayingWaying = nil
+	local original = model.metadata.transformatorConfig
+	original.transformator.name = ""
+	original.skipFromLod = 1
+	modifier.modify("tests::/empty_transformator_name.mdl", model, config)
+	assert(original.skipFromLod == 2, "empty names use the carrier default's native LOD limits")
+end
+
+for _, key in ipairs({ "transformatorConfig", "transformator", "name", "params" }) do
+	local model = models.rail({ 400 })
+	local metadata = model.metadata
+	local authored = metadata.transformatorConfig
+	local owner = key == "transformatorConfig" and metadata or key == "name" and authored.transformator or authored
+	owner[key] = false
+	local warnings = #harness.warnings
+	modifier.modify("tests::/invalid_" .. key .. ".mdl", model, config)
+	assert(owner[key] == false, "malformed transformator fields must survive rejection")
+	assert(model.lods[1].node.mesh == "body.msh" and metadata.seats[1].group == "RootNode")
+	assert(#harness.warnings == warnings + 1 and harness.warnings[#harness.warnings]:find(key, 1, true))
+end
+
 for _, sparse in ipairs({ false, true }) do
 	local malformed = models.rail({ 100, 400 })
 	local lods, metadata = malformed.lods, malformed.metadata

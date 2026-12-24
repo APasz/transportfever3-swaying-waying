@@ -5,6 +5,7 @@ local function visualSnapshot(model)
 		local visuals = {}
 		local function visit(node, parent)
 			local world = nodes.multiply(parent, nodes.transform(node))
+			assert(nodes.validTransform(world), "Non-finite world transform in LOD " .. (index - 1))
 			local mesh = node.mesh or node.meshes
 			if mesh ~= nil or node.skin ~= nil then
 				visuals[#visuals + 1] = {

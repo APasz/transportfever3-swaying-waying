@@ -120,16 +120,6 @@ local function isolated(fileName: string, model: RawTable, stage: CompatibilityS
     return succeeded, succeeded and changed
 end
 
-local function restPose(node: ModelNode, index: SwayingWaying.NodeIndex): {number}
-    local pose = nodes.transform(node)
-    local parent = index.parents[node]
-    while parent ~= nil do
-        pose = nodes.multiply(nodes.transform(parent as ModelNode), pose)
-        parent = index.parents[parent as ModelNode]
-    end
-    return pose
-end
-
 local function samePose(left: {number}, right: {number}): boolean
     for component = 1, 16 do
         if left[component] ~= right[component] then
@@ -146,12 +136,11 @@ local function repairRoots(model: RawTable): boolean
     local missing: {RawTable} = {}
     local referenceRoot: ModelNode | nil = nil
     for _, entry in ipairs(lods as {any}) do
-        local lod = values.asTable(entry)
-        local root = lod ~= nil and nodes.get((lod as RawTable).node) or nil
+        local root = nodes.lodRoot(entry)
         assert(root ~= nil, "Wagon Cameras needs a root in every LOD")
         local count = counts[root as ModelNode][ROOT_NODE]
         if count == nil then
-            missing[#missing + 1] = lod as RawTable
+            missing[#missing + 1] = entry as RawTable
         else
             assert(count == 1, "Ambiguous Wagon Cameras root anchor")
             referenceRoot = referenceRoot or root
@@ -164,7 +153,7 @@ local function repairRoots(model: RawTable): boolean
     if referenceRoot ~= nil then
         local indices = analysis.index(lods as {any}, {}, {})
         local index = indices[referenceRoot as ModelNode]
-        reference = restPose(index.names[ROOT_NODE][1], index)
+        reference = nodes.worldTransform(index.names[ROOT_NODE][1], index)
     end
     local implicit = false
     for _, entry in ipairs(cameras.positions(model.metadata as RawTable)) do
@@ -205,32 +194,29 @@ local function repairRoots(model: RawTable): boolean
     return true
 end
 
-local function finite(value: any): boolean
-    return type(value) == "number" and (value as number) > -math.huge and (value as number) < math.huge
-end
-
 local function layoutOf(model: RawTable, candidate: any): WagonLayout
     local fields = values.asTable(candidate)
     assert(fields ~= nil, "Invalid Wagon Cameras layout: expected a table")
     local layout = fields as RawTable
     local groups, extra, original = values.asArray(layout.groups), values.asArray(layout.extra), values.asArray(layout.original)
     local rests, default = values.asTable(layout.rests), values.asTable(layout.default)
-    assert(groups ~= nil and values.arraySize(groups as RawTable) ~= nil
-        and extra ~= nil and values.arraySize(extra as RawTable) ~= nil
-        and original ~= nil and values.arraySize(original as RawTable) ~= nil
+    assert(groups ~= nil and values.arraySize(groups) ~= nil
+        and extra ~= nil and values.arraySize(extra) ~= nil
+        and original ~= nil and values.arraySize(original) ~= nil
         and rests ~= nil and default ~= nil and type(layout.defaults) == "boolean",
         "Invalid Wagon Cameras layout: incomplete fields or sparse arrays")
     assert(layout.carrier == "RAIL" or layout.carrier == "TRAM" or layout.carrier == "ROAD"
         or layout.carrier == "WATER" or layout.carrier == "AIR", "Invalid Wagon Cameras layout: carrier")
-    local position = values.asArray((default as RawTable).position)
-    assert(position ~= nil and values.arraySize(position as RawTable) == 3 and finite((position as {any})[1])
-        and finite((position as {any})[2]) and finite((position as {any})[3]) and finite((default as RawTable).yaw)
-        and finite((default as RawTable).fov), "Invalid Wagon Cameras layout: default viewpoint")
-    local positions: {any} = { { transf = nodes.identity(0), fov = (default as RawTable).fov } }
+    local viewpoint = default as RawTable
+    local position = viewpoint.position as {any}
+    assert(values.arraySize(position) == 3 and values.finite(position[1]) and values.finite(position[2])
+        and values.finite(position[3]) and values.finite(viewpoint.yaw) and values.finite(viewpoint.fov),
+        "Invalid Wagon Cameras layout: default viewpoint")
+    local positions: {any} = { { transf = nodes.identity(0), fov = viewpoint.fov } }
     for _, group in ipairs(groups as {any}) do
         local body = values.asTable(group)
         assert(body ~= nil and type((body as RawTable).name) == "string"
-            and type((body as RawTable).attach) == "string" and finite((body as RawTable).center),
+            and type((body as RawTable).attach) == "string" and values.finite((body as RawTable).center),
             "Invalid Wagon Cameras layout: body")
         positions[#positions + 1] = { group = (body as RawTable).attach, transf = (body as RawTable).rest }
     end

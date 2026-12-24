@@ -5,6 +5,7 @@ if (tonumber((_VERSION or ""):match("[%d.]*$")) or 0) < 5.3 then
 		_tl_compat = m
 	end
 end
+local assert = _tl_compat and _tl_compat.assert or assert
 local math = _tl_compat and _tl_compat.math or math
 local pairs = _tl_compat and _tl_compat.pairs or pairs
 local string = _tl_compat and _tl_compat.string or string
@@ -17,6 +18,12 @@ local function dynamicTable(value)
 	return nil
 end
 
+local function optionalTable(owner, key)
+	local value = owner[key]
+	assert(value == nil or type(value) == "table", "Expected a table for " .. key)
+	return value
+end
+
 local function dynamicArray(value)
 	if type(value) == "table" then
 		return value
@@ -26,6 +33,10 @@ end
 
 local function safeNodeSuffix(name)
 	return (name:gsub("[^%w_]", "_"))
+end
+
+local function finite(value)
+	return type(value) == "number" and value > -math.huge and value < math.huge
 end
 
 local function nonnegative(value)
@@ -48,15 +59,18 @@ local function positiveInteger(value)
 end
 
 local function denseArraySize(value)
-	local count = 0
-	local highest = 0
+	if type(value) ~= "table" then
+		return nil
+	end
+	local count, highest = 0, 0
 	for key in pairs(value) do
-		if type(key) ~= "number" or key < 1.0 or key ~= math.floor(key) then
+		local index = positiveInteger(key)
+		if index == nil then
 			return nil
 		end
 		count = count + 1
-		if key > highest then
-			highest = key
+		if index > highest then
+			highest = index
 		end
 	end
 	return highest == count and count or nil
@@ -73,9 +87,11 @@ end
 
 local module = {
 	asTable = dynamicTable,
+	optionalTable = optionalTable,
 	clamp = clamp,
 	asArray = dynamicArray,
 	nodeSuffix = safeNodeSuffix,
+	finite = finite,
 	nonnegative = nonnegative,
 	nonnegativeInteger = nonnegativeInteger,
 	wheelbase = validWheelbase,

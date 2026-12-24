@@ -11,8 +11,6 @@ local BEST_MAINTENANCE_FACTOR = 0.95
 local WORST_MAINTENANCE_FACTOR = 1.10
 local MAX_VARIATION = constants.MAX_VEHICLE_VARIATION
 
-
-
 local function comfortFactor(value: any, carriesPassengers: boolean): number
     if not carriesPassengers or type(value) ~= "number" then
         return NEUTRAL_FACTOR
@@ -38,12 +36,8 @@ local function scaleFromNeutral(factor: number, variation: number): number
     if factor ~= factor then
         return NEUTRAL_FACTOR
     end
-    local presentVariation = clamp(
-        variation,
-        0.0,
-        MAX_VARIATION
-    )
-    return NEUTRAL_FACTOR + (factor - NEUTRAL_FACTOR) * presentVariation
+    local scale = clamp(variation, 0.0, MAX_VARIATION)
+    return NEUTRAL_FACTOR + (factor - NEUTRAL_FACTOR) * scale
 end
 
 local module: SwayingWaying.VehicleResponse = {

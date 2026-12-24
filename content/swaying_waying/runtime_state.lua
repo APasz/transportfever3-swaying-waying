@@ -20,11 +20,18 @@ local models = cache.create(constants.MAX_RUNTIME_VEHICLE_STATES)
 local carriages = cache.create(constants.MAX_RUNTIME_VEHICLE_STATES)
 local overflow = nil
 local selectedBudget = nil
-local overflowReported = {}
+
+local function compileSection(profile, secondary, index, lag, wheelbase)
+	return {
+		lag = lag,
+		geometry = motion.secondaryGeometry(profile, wheelbase),
+		animations = bindings.get(index, secondary),
+	}
+end
 
 local function compile(source)
 	local selected = config.validate(source)
-	local secondary = selected.pitchBalance > 0.0 or selected.heaveBalance > 0.0
+	local secondary = config.usesSecondaryAnimations(selected)
 	local motionSettings = {
 		rollIntensity = selected.intensity * selected.rollBalance,
 		pitchIntensity = selected.intensity * selected.pitchBalance,
@@ -36,22 +43,14 @@ local function compile(source)
 	}
 	local sections = {}
 	if #source.sections == 0 then
-		sections[1] = {
-			lag = 0,
-			geometry = motion.secondaryGeometry(source.profile, source.wheelbase),
-			animations = bindings.get(0, secondary),
-		}
+		sections[1] = compileSection(source.profile, secondary, 0, 0.0, source.wheelbase)
 	else
 		for index, section in ipairs(source.sections) do
-			sections[index] = {
-				lag = section.lag,
-				geometry = motion.secondaryGeometry(source.profile, section.wheelbase),
-				animations = bindings.get(index, secondary),
-			}
+			sections[index] = compileSection(source.profile, secondary, index, section.lag, section.wheelbase)
 		end
 	end
 	return {
-		memoryUsage = selected.memoryUsage or "Standard",
+		memoryUsage = selected.memoryUsage or memory.defaultMode,
 		sharedWaves = memory.budget(selected.memoryUsage).sharedWaves,
 		modelFile = source.modelFile,
 		speedDependent = selected.speedDependent,
@@ -136,52 +135,49 @@ local function get(source, entity, purchaseTime, time)
 	if budget ~= selectedBudget then
 		cache.configure(carriages, budget.carriages, budget.retention)
 		selectedBudget = budget
+		overflow = nil
 	end
 	local retained = existing ~= nil or cache.canPut(carriages)
-	local state
 	if not retained and overflow ~= nil then
-		state = overflow
+		local state = overflow
 		state.purchaseTime, state.model = purchaseTime, presentCompiled
 		state.responseTime, state.curveSampleDistance, state.curvature = nil, nil, nil
 		state.motionVelocity, state.curveVelocity = 0.0, 0.0
 		state.waves, state.waveBasis, state.sample.waves = nil, nil, nil
 		state.sample.motionScale, state.sample.curveTilt = 0.0, 0.5
-	else
-		state = {
-			retained = retained,
-			purchaseTime = purchaseTime,
-			model = presentCompiled,
-			motionVelocity = 0.0,
-			curveVelocity = 0.0,
-			sample = {
-				motionScale = 0,
-				distance = 0,
-				phaseSeed = 0,
-				sharedDistance = 0,
-				sharedPhaseSeed = 0,
-				sharedAxisReversed = false,
-				curveTilt = 0.5,
-				swayFactor = 1,
-				shortWeight = constants.NEUTRAL_TRACK_SHORT_WEIGHT,
-			},
-		}
+		return state
 	end
+	local state = {
+		retained = retained,
+		purchaseTime = purchaseTime,
+		model = presentCompiled,
+		motionVelocity = 0.0,
+		curveVelocity = 0.0,
+		sample = {
+			motionScale = 0,
+			distance = 0,
+			phaseSeed = 0,
+			sharedDistance = 0,
+			sharedPhaseSeed = 0,
+			sharedAxisReversed = false,
+			curveTilt = 0.5,
+			swayFactor = 1,
+			shortWeight = constants.NEUTRAL_TRACK_SHORT_WEIGHT,
+		},
+	}
 	if retained then
 		cache.put(carriages, entity, state)
 	else
 		overflow = state
-		if not overflowReported[presentCompiled.memoryUsage] then
-			overflowReported[presentCompiled.memoryUsage] = true
-			logger.warnOnce(
-				"memory-capacity:" .. presentCompiled.memoryUsage,
-				"Carriage history budget reached ("
-					.. presentCompiled.memoryUsage
-					.. ", "
-					.. budget.carriages
-					.. " per Lua context); excess carriages use motion without retained damping history. "
-					.. "Select a larger Memory usage preset when available."
-			)
-		end
+		logger.warnOnce(
+			"memory-capacity:" .. presentCompiled.memoryUsage,
+			"Carriage history budget reached ("
+				.. presentCompiled.memoryUsage
+				.. ", "
+				.. budget.carriages
+				.. " per Lua context); excess carriages use motion without retained damping history. "
+				.. "Select a larger Memory usage preset when available."
+		)
 	end
 	return state
 end

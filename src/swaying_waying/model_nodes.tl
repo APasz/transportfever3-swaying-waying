@@ -21,6 +21,11 @@ local function nodeTable(value: any): ModelNode | nil
     return nil
 end
 
+local function lodRoot(value: any): ModelNode | nil
+    local lod = dynamicTable(value)
+    return lod ~= nil and nodeTable((lod as DynamicTable).node) or nil
+end
+
 local ROOT_CONTENT_KEYS: StringSet = {
     mesh = true,
     materials = true,
@@ -92,9 +97,7 @@ local function inverseAffineTransform(transform: {number}): {number} | nil
     local g, h, i = transform[3], transform[7], transform[11]
     local determinant = a * (e * i - f * h)
         - b * (d * i - f * g) + c * (d * h - e * g)
-    if determinant == 0 or determinant ~= determinant
-        or math.abs(determinant) == math.huge
-    then
+    if determinant == 0 or not validation.finite(determinant) then
         return nil
     end
     local inverse: {number} = {
@@ -120,7 +123,7 @@ local function inverseAffineTransform(transform: {number}): {number} | nil
         )
     end
     for _, value in ipairs(inverse) do
-        if value ~= value or math.abs(value) == math.huge then
+        if not validation.finite(value) then
             return nil
         end
     end
@@ -129,6 +132,16 @@ end
 
 local function nameOf(node: ModelNode, fallback: string): string
     return node.name or fallback
+end
+
+local function worldTransform(node: ModelNode, index: SwayingWaying.NodeIndex): {number}
+    local world = transformOf(node)
+    local parent = index.parents[node]
+    while parent ~= nil do
+        world = multiplyTransforms(transformOf(parent), world)
+        parent = index.parents[parent]
+    end
+    return world
 end
 
 local function sectionFrame(
@@ -141,12 +154,7 @@ local function sectionFrame(
 ): SwayingWaying.MotionFrame
     local label = "swayingWaying.sections[" .. section.index .. "] group '" .. nameOf(node, section.group)
         .. "' in LOD " .. lod
-    local world = transformOf(node)
-    local parent = index.parents[node]
-    while parent ~= nil do
-        world = multiplyTransforms(transformOf(parent), world)
-        parent = index.parents[parent]
-    end
+    local world = worldTransform(node, index)
     local inverse = inverseAffineTransform(world)
     assert(inverse ~= nil, label .. " has a singular or non-affine coordinate frame")
     local frame = identityTransform(0.0)
@@ -192,38 +200,52 @@ local function hasNodeContent(node: ModelNode): boolean
     return false
 end
 
+local function childBranches(children: {ModelNode}, fixed: {ModelNode: boolean}): boolean, boolean
+    local hasFixed, hasFree = false, false
+    for _, child in ipairs(children) do
+        if fixed[child] then
+            hasFixed = true
+        else
+            hasFree = true
+        end
+        if hasFixed and hasFree then break end
+    end
+    return hasFixed, hasFree
+end
+
+local function movedMeshName(node: ModelNode, movedMeshes: NameMap, names: SwayingWaying.WrapperRegistry): string
+    local nodeName = nameOf(node, "node")
+    if node.name ~= nil and movedMeshes[nodeName] ~= nil then
+        return movedMeshes[nodeName]
+    end
+    local baseName = nodeName .. MOVED_MESH_SUFFIX
+    local meshName = baseName
+    local suffix = 1
+    while names.reserved[meshName] do
+        suffix = suffix + 1
+        meshName = baseName .. "_" .. suffix
+    end
+    names.reserved[meshName] = true
+    if node.name ~= nil then
+        movedMeshes[nodeName] = meshName
+    end
+    return meshName
+end
+
 local function moveNodeContent(
     node: ModelNode,
     movedMeshes: NameMap,
     names: SwayingWaying.WrapperRegistry
 ): ModelNode | nil
     local moved: ModelNode | nil = nil
+    local source = node as DynamicTable
     for key in pairs(ROOT_CONTENT_KEYS) do
-        if (node as DynamicTable)[key] ~= nil then
+        if source[key] ~= nil then
             if moved == nil then
-                local nodeName = nameOf(node, "node")
-                local meshName = node.name ~= nil and movedMeshes[nodeName] or nil
-                if meshName == nil then
-                    local baseName = nodeName .. MOVED_MESH_SUFFIX
-                    meshName = baseName
-                    local suffix = 1
-                    while names.reserved[meshName] do
-                        suffix = suffix + 1
-                        meshName = baseName .. "_" .. suffix
-                    end
-                    names.reserved[meshName] = true
-                    if node.name ~= nil then
-                        movedMeshes[nodeName] = meshName
-                    end
-                end
-                moved = {
-                    name = meshName,
-                    transf = identityTransform(0.0),
-                }
+                moved = { name = movedMeshName(node, movedMeshes, names), transf = identityTransform(0.0) }
             end
-            local movedTable = moved as ModelNode
-            (movedTable as DynamicTable)[key] = (node as DynamicTable)[key]
-            (node as DynamicTable)[key] = nil
+            (moved as DynamicTable)[key] = source[key]
+            source[key] = nil
         end
     end
     return moved
@@ -270,16 +292,13 @@ local function wrapperNames(nodeName: string, isRoot: boolean, names: SwayingWay
     end
 end
 
-local function fileAnimation(
-    animationName: string,
-    fileName: string
-): {string: SwayingWaying.FileAnimation}
-    return {
-        [animationName] = {
-            params = { id = fileName },
-            type = "FILE_REF",
-        },
-    }
+local function motionLayer(name: string, height: number, child: ModelNode, animation: string | nil, file: string): ModelNode
+    local layer: ModelNode = { name = name, transf = identityTransform(height), children = { child } }
+    if animation ~= nil then
+        local reference: SwayingWaying.FileAnimation = { type = "FILE_REF", params = { id = file } }
+        layer.animations = { [animation as string] = reference }
+    end
+    return layer
 end
 
 local function wrappedMotionNode(
@@ -288,54 +307,17 @@ local function wrappedMotionNode(
     pivot: number,
     animations: SwayingWaying.MotionAnimations | nil
 ): ModelNode
-    if animations ~= nil
-        and (animations as SwayingWaying.MotionAnimations).pitch ~= nil
-        and (animations as SwayingWaying.MotionAnimations).heave ~= nil
-    then
-        local present = animations as SwayingWaying.MotionAnimations
-        return {
-            name = wrapped.swayName,
-            transf = identityTransform(0.0),
-            animations = fileAnimation(
-                present.heave as string,
-                constants.HEAVE_ANIMATION_FILE
-            ),
-            children = {
-                {
-                    name = wrapped.pitchName,
-                    transf = identityTransform(pivot),
-                    animations = fileAnimation(
-                        present.pitch as string,
-                        constants.PITCH_ANIMATION_FILE
-                    ),
-                    children = {
-                        {
-                            name = wrapped.rollName,
-                            transf = identityTransform(0.0),
-                            animations = fileAnimation(
-                                present.roll,
-                                constants.BASE_TILT_ANIMATION
-                            ),
-                            children = { content },
-                        },
-                    },
-                },
-            },
-        }
-    end
-
-    local swayNode: ModelNode = {
-        name = wrapped.swayName,
-        transf = identityTransform(pivot),
-        children = { content },
-    }
+    local roll: string | nil = nil
     if animations ~= nil then
-        swayNode.animations = fileAnimation(
-            (animations as SwayingWaying.MotionAnimations).roll,
-            constants.BASE_TILT_ANIMATION
-        )
+        local names = animations as SwayingWaying.MotionAnimations
+        roll = names.roll
+        if names.pitch ~= nil and names.heave ~= nil then
+            local rollNode = motionLayer(wrapped.rollName, 0.0, content, roll, constants.BASE_TILT_ANIMATION)
+            local pitchNode = motionLayer(wrapped.pitchName, pivot, rollNode, names.pitch, constants.PITCH_ANIMATION_FILE)
+            return motionLayer(wrapped.swayName, 0.0, pitchNode, names.heave, constants.HEAVE_ANIMATION_FILE)
+        end
     end
-    return swayNode
+    return motionLayer(wrapped.swayName, pivot, content, roll, constants.BASE_TILT_ANIMATION)
 end
 
 local function writableChildren(root: ModelNode): {ModelNode}
@@ -399,10 +381,7 @@ local function wrapNode(
 ): SwayingWaying.WrappedNode | nil
     local nodeName = nameOf(node, "node")
     local wrapped = sectionNames or wrapperNames(nodeName, isRoot, context.model.wrappers)
-    local childrenCandidate = node.children
-    local children: {ModelNode} = childrenCandidate ~= nil
-        and childrenCandidate as {ModelNode}
-        or {}
+    local children: {ModelNode} = node.children or {}
     for _, child in ipairs(children) do
         if child.name == wrapped.swayName then
             return wrapped
@@ -480,12 +459,7 @@ local function wrapPlacementLocator(
 
     local locatorTransform = transformOf(originalLocator)
     originalLocator.transf = identityTransform(0.0)
-    local contentTransform: {number}
-    if frame ~= nil then
-        contentTransform = (frame as SwayingWaying.MotionFrame).toBody
-    else
-        contentTransform = identityTransform(0.0)
-    end
+    local contentTransform = frame ~= nil and (frame as SwayingWaying.MotionFrame).toBody or identityTransform(0.0)
     -- Keep the same attachment anchor when another LOD has visible body content.
     local content: ModelNode = {
         name = wrapped.contentName,
@@ -514,12 +488,15 @@ local function validTransform(value: any): boolean
         return false
     end
     for index = 1, TRANSFORM_SIZE do
-        local component = (transform as {any})[index]
-        if type(component) ~= "number" or (component as number) <= -math.huge or (component as number) >= math.huge or component ~= component then
+        if not validation.finite((transform as {any})[index]) then
             return false
         end
     end
     return true
+end
+
+local function validPose(value: any): boolean
+    return validTransform(value) and inverseAffineTransform(value as {number}) ~= nil
 end
 
 -- A node in progress is false, a fully checked node is true. Shared subtrees
@@ -559,7 +536,7 @@ local function validateNode(
         if type(node.children) ~= "table" then
             error("Model node children must be an array")
         end
-        local count = validation.arraySize(node.children as DynamicTable)
+        local count = validation.arraySize(node.children)
         if count == nil then
             error("Model node children must be a dense array")
         end
@@ -585,11 +562,10 @@ local function validate(model: any, original: {ModelNode: SwayingWaying.NodeInde
     if lods == nil then
         return result
     end
-    assert(validation.arraySize(lods as DynamicTable) ~= nil, "Model LODs must be a dense array")
+    assert(validation.arraySize(lods) ~= nil, "Model LODs must be a dense array")
     for _, value in ipairs(lods as {any}) do
-        local lod = dynamicTable(value)
-        if lod ~= nil and type((lod as DynamicTable).node) == "table" then
-            local root = (lod as DynamicTable).node as ModelNode
+        local root = lodRoot(value)
+        if root ~= nil then
             local names: {string: integer} = {}
             validateNode(root, {}, names, 0, nil)
             if original ~= nil then
@@ -609,6 +585,7 @@ end
 
 local module: SwayingWaying.ModelNodes = {
     get = nodeTable,
+    lodRoot = lodRoot,
     preorder = preorder,
     validate = validate,
     identity = identityTransform,
@@ -617,8 +594,11 @@ local module: SwayingWaying.ModelNodes = {
     multiply = multiplyTransforms,
     inverse = inverseAffineTransform,
     validTransform = validTransform,
+    validPose = validPose,
+    worldTransform = worldTransform,
     name = nameOf,
     hasContent = hasNodeContent,
+    childBranches = childBranches,
     ensureAttachmentAnchor = ensureAttachmentAnchor,
     ensureMotionAnchor = ensureMotionAnchor,
     ensureRootMotionAnchor = ensureRootMotionAnchor,

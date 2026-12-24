@@ -31,8 +31,12 @@ local function remove(cache, entry)
 	cache.count = cache.count - 1
 end
 
-local function configure(cache, capacity, retention)
+local function validateCapacity(capacity)
 	assert(capacity >= 1 and capacity % 1 == 0, "Cache capacity must be a positive integer")
+end
+
+local function configure(cache, capacity, retention)
+	validateCapacity(capacity)
 	assert(
 		retention >= ACTIVE_HISTORY_MILLISECONDS and retention < math.huge and retention % 1 == 0,
 		"Cache retention must be whole milliseconds covering active history protection"
@@ -59,10 +63,15 @@ local function advance(cache, time)
 	end
 	for _ = 1, EXPIRATIONS_PER_TICK do
 		local oldest = cache.oldest
-		if oldest == nil or (oldest).lastSeen == nil or time - (oldest).lastSeen < retention then
+		if oldest == nil then
 			break
 		end
-		remove(cache, oldest)
+		local entry = oldest
+		local lastSeen = entry.lastSeen
+		if lastSeen == nil or time - lastSeen < retention then
+			break
+		end
+		remove(cache, entry)
 	end
 end
 
@@ -87,8 +96,16 @@ local function promote(cache, entry)
 end
 
 local function create(capacity)
-	assert(capacity >= 1 and capacity % 1 == 0, "Cache capacity must be a positive integer")
+	validateCapacity(capacity)
 	return { capacity = capacity, count = 0, entries = {}, newest = nil, oldest = nil }
+end
+
+local function touch(cache, entry)
+	entry.lastSeen = cache.time
+	if entry ~= cache.newest then
+		unlink(cache, entry)
+		promote(cache, entry)
+	end
 end
 
 local function get(cache, key)
@@ -96,40 +113,21 @@ local function get(cache, key)
 	if entry == nil then
 		return nil
 	end
-	local present = entry
-	local time = cache.time
-	if time ~= nil then
-		if cache.retention ~= nil and present.lastSeen ~= nil and time - present.lastSeen >= cache.retention then
-			remove(cache, present)
-			return nil
-		end
-		present.lastSeen = time
+	local time, retention, lastSeen = cache.time, cache.retention, entry.lastSeen
+	if time ~= nil and retention ~= nil and lastSeen ~= nil and time - lastSeen >= retention then
+		remove(cache, entry)
+		return nil
 	end
-	if present ~= cache.newest then
-		local before = present.previous
-		local after = present.next
-		before.next = after
-		if after ~= nil then
-			(after).previous = before
-		else
-			cache.oldest = before
-		end
-		local newest = cache.newest
-		present.previous = nil
-		present.next = newest
-		newest.previous = present
-		cache.newest = present
-	end
-	return present.value
+	touch(cache, entry)
+	return entry.value
 end
 
 local function put(cache, key, value)
+	assert(key ~= nil and key == key, "Cache keys cannot be nil or NaN")
 	local entry = cache.entries[key]
 	if entry ~= nil then
-		local present = entry
-		present.value = value
-		present.lastSeen = cache.time
-		get(cache, key)
+		entry.value = value
+		touch(cache, entry)
 		return true
 	end
 	if not canPut(cache) then

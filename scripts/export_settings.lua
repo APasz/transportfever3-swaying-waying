@@ -25,19 +25,14 @@ for _, definition in ipairs(definitions) do
 	for _, label in ipairs(definition.labels) do
 		labels[#labels + 1] = quote(label)
 	end
-	entries[#entries + 1] = "{"
-		.. '"defaultIndex":'
-		.. (definition.defaultIndex - 1)
-		.. ',"key":'
-		.. quote(definition.key)
-		.. ',"name":'
-		.. quote(definition.name)
-		.. ',"tooltip":'
-		.. quote(definition.tooltip)
-		.. ',"uiType":'
-		.. quote(definition.uiType)
-		.. ',"values":['
-		.. table.concat(labels, ",")
-		.. "]}"
+	entries[#entries + 1] = string.format(
+		'{"defaultIndex":%d,"key":%s,"name":%s,"tooltip":%s,"uiType":%s,"values":[%s]}',
+		definition.defaultIndex - 1,
+		quote(definition.key),
+		quote(definition.name),
+		quote(definition.tooltip),
+		quote(definition.uiType),
+		table.concat(labels, ",")
+	)
 end
 io.write("[", table.concat(entries, ","), "]\n")

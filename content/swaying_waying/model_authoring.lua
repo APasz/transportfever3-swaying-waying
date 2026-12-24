@@ -6,7 +6,6 @@ if (tonumber((_VERSION or ""):match("[%d.]*$")) or 0) < 5.3 then
 	end
 end
 local ipairs = _tl_compat and _tl_compat.ipairs or ipairs
-local math = _tl_compat and _tl_compat.math or math
 local pairs = _tl_compat and _tl_compat.pairs or pairs
 local string = _tl_compat and _tl_compat.string or string
 local constants = ug_require("apasz_swaying_waying::/swaying_waying/constants.lua")
@@ -44,14 +43,6 @@ end
 
 local function nonemptyName(value)
 	return type(value) == "string" and (value):match("%S") ~= nil
-end
-
-local function finite(value)
-	return type(value) == "number" and value == value and math.abs(value) < math.huge
-end
-
-local function lodIndex(value)
-	return values.nonnegative(value) and value == math.floor(value)
 end
 
 local function readSection(fileName, value, index)
@@ -94,7 +85,7 @@ local function readSection(fileName, value, index)
 			local coordinates = fields
 			valid = knownFields(fileName, path .. ".pivot", coordinates, VECTOR_FIELDS) and valid
 			for axis in pairs(VECTOR_FIELDS) do
-				if not finite(coordinates[axis]) then
+				if not values.finite(coordinates[axis]) then
 					invalid(
 						fileName,
 						path .. ".pivot." .. axis,
@@ -123,7 +114,7 @@ local function readSection(fileName, value, index)
 		else
 			groupsByLod = {}
 			for lod, group in pairs(fields) do
-				if not lodIndex(lod) or not nonemptyName(group) then
+				if not values.nonnegativeInteger(lod) or not nonemptyName(group) then
 					invalid(
 						fileName,
 						path .. ".groupsByLod[" .. tostring(lod) .. "]",
@@ -192,7 +183,7 @@ local function authorOptions(fileName, metadata)
 	end
 	if options.sections ~= nil then
 		local entries = values.asTable(options.sections)
-		local count = entries ~= nil and values.arraySize(entries) or nil
+		local count = values.arraySize(entries)
 		if count == nil or count < 1 or count > constants.MAX_SECTION_COUNT then
 			invalid(
 				fileName,

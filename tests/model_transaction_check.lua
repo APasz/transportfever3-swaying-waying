@@ -130,6 +130,20 @@ transaction.run(changingMeta, function(draft)
 	return true
 end)
 assertions.equal(getmetatable(changingMeta).__index.alias, child, "new metatables cannot retain draft references")
+do
+	local root = { child = {} }
+	transaction.run(root, function(draft)
+		local cycle = {}
+		cycle[cycle] = cycle
+		cycle[draft] = draft.child
+		cycle[draft.child] = false
+		draft.link = { cycle = cycle, [cycle] = draft }
+		return true
+	end)
+	local cycle = root.link.cycle
+	assert(cycle[cycle] == cycle and root.link[cycle] == root, "new tables may be cyclic keys and values")
+	assert(cycle[root] == root.child and cycle[root.child] == false, "nested table keys resolve without losing false")
+end
 local cameras = harness.require("apasz_swaying_waying::/swaying_waying/model_cameras.lua")
 local fixture = dofile("tests/support/model_fixture.lua")
 local cameraModel = fixture.railModel()

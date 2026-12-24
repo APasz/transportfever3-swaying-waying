@@ -3,12 +3,7 @@ local settings = ug_require("apasz_swaying_waying::/swaying_waying/settings.lua"
 local runtimeConfig = ug_require("apasz_swaying_waying::/swaying_waying/runtime_config.lua") as SwayingWaying.RuntimeConfig
 local injection = ug_require("apasz_swaying_waying::/swaying_waying/model_injection.lua") as SwayingWaying.ModelInjection
 local policy = ug_require("apasz_swaying_waying::/swaying_waying/model_policy.lua") as SwayingWaying.ModelPolicy
-local authorOptions = policy.options
-local carrierOf = policy.carrier
-local vehicleMotionSettings = policy.vehicleSettings
-local transformatorName = policy.transformatorName
 local compatibility = ug_require("apasz_swaying_waying::/swaying_waying/model_compatibility.lua") as SwayingWaying.ModelCompatibility
-local wrapperFor, defaultTransformator = compatibility.wrapperFor, compatibility.defaultFor
 local validation = ug_require("apasz_swaying_waying::/swaying_waying/values.lua") as SwayingWaying.Values
 local dynamicTable = validation.asTable
 local constants = ug_require("apasz_swaying_waying::/swaying_waying/constants.lua") as SwayingWaying.Constants
@@ -40,6 +35,10 @@ local function captureCameras(fileName: string, model: DynamicTable, mode: Swayi
     return plan as SwayingWaying.CameraPlan
 end
 
+local function runCameraTransaction(model: DynamicTable, prepare: function(any): boolean): any
+    return transaction.run(model, prepare, cameras.scope(model))
+end
+
 local function applyCameras(fileName: string, model: DynamicTable, plan: SwayingWaying.CameraPlan,
     attachments: NameMap, wrappers: SwayingWaying.WrapperRegistry | nil): SwayingWaying.CameraAdditions, boolean
     local added: SwayingWaying.CameraAdditions = { positions = {}, rests = {} }
@@ -47,16 +46,30 @@ local function applyCameras(fileName: string, model: DynamicTable, plan: Swaying
         return added, false
     end
     local updated = false
-    local succeeded, failure = pcall(transaction.run, model, function(draft: any): boolean
+    local succeeded, failure = pcall(runCameraTransaction, model, function(draft: any): boolean
         added, updated = cameras.apply(fileName, draft as DynamicTable, plan, attachments, wrappers)
-        nodes.validate(draft)
+        if updated then
+            for _, counts in pairs(nodes.validate(draft)) do
+                for name in pairs(added.rests) do
+                    assert(counts[name] == 1, "Camera anchor must occur exactly once in every LOD: " .. name)
+                end
+            end
+        end
         return updated
-    end, cameras.scope(model))
+    end)
     if not succeeded then
         logger.warnOnce("camera-apply:" .. fileName, "Onboard cameras skipped for " .. fileName .. ": " .. tostring(failure))
         return { positions = {}, rests = {} }, false
     end
     return added, updated
+end
+
+local function ensureTable(owner: DynamicTable, key: string): DynamicTable
+    local existing = validation.optionalTable(owner, key)
+    if existing ~= nil then return existing as DynamicTable end
+    local created: DynamicTable = {}
+    owner[key] = created
+    return created
 end
 
 local function prepareModel(
@@ -81,20 +94,13 @@ local function prepareModel(
         return model
     end
     local metadata = metadataCandidate as DynamicTable
-    local carrier = carrierOf(metadata)
+    local carrier = policy.carrier(metadata)
     if carrier == nil then
         return model
     end
     local presentCarrier = carrier as SwayingWayingCarrier
     config = settings.resolve(config)
-    local pitchBalance = config.pitchBalance or 1.0
-    local heaveBalance = config.heaveBalance or 1.0
-    local vehicleVariation = config.vehicleVariation or 1.0
-    local vehicleSettings = vehicleMotionSettings(
-        fileName,
-        metadata,
-        vehicleVariation
-    )
+    local vehicleSettings = policy.vehicleSettings(fileName, metadata, config.vehicleVariation)
     if vehicleSettings == nil then
         logger.info(fileName .. ": sway skipped (author opt-out)")
         return model
@@ -106,17 +112,16 @@ local function prepareModel(
     if not swayEnabled and cameraMode == "Disabled" then
         return model
     end
-    local secondaryMotionEnabled = pitchBalance > 0.0 or heaveBalance > 0.0
     local options: AuthorOptions | nil = nil
     if swayEnabled then
-        options = authorOptions(fileName, metadata)
+        options = policy.options(fileName, metadata)
         if not (options as AuthorOptions).valid then
             return model
         end
     end
 
-    local transformatorConfig = dynamicTable(metadata.transformatorConfig)
-    local currentName = transformatorName(transformatorConfig)
+    local transformatorConfig = validation.optionalTable(metadata, "transformatorConfig")
+    local currentName = policy.transformatorName(transformatorConfig)
     if currentName ~= nil and OWN_TRANSFORMATORS[currentName as string] then
         return model
     end
@@ -152,8 +157,8 @@ local function prepareModel(
         if cameraMode ~= "Disabled" then
             cameraPlan = captureCameras(fileName, draftTable, cameraMode, loadConfig.extraCameras)
         end
-        local draftTransformatorConfig = dynamicTable(draftMetadata.transformatorConfig)
-        local draftName = transformatorName(draftTransformatorConfig)
+        local draftTransformatorConfig = validation.optionalTable(draftMetadata, "transformatorConfig")
+        local draftName = policy.transformatorName(draftTransformatorConfig)
 
         if options == nil then
             if cameraPlan == nil then
@@ -175,12 +180,13 @@ local function prepareModel(
 
         local swayOptions = options as AuthorOptions
         local originalName: string
-        if draftName ~= nil and draftName ~= "" then
+        if draftName ~= nil then
             originalName = draftName as string
         else
-            originalName = defaultTransformator(presentCarrier)
+            originalName = compatibility.defaultFor(presentCarrier)
         end
-        if wrapperFor(originalName) == constants.ANY_TRANSFORMATOR then
+        local wrapper = compatibility.wrapperFor(originalName)
+        if wrapper == constants.ANY_TRANSFORMATOR then
             assert(origins.get(originalName, fileName, presentCarrier) ~= nil,
                 "Cannot preserve original transformator: " .. originalName)
         end
@@ -191,7 +197,7 @@ local function prepareModel(
             draftName,
             originalName,
             swayOptions,
-            secondaryMotionEnabled,
+            runtimeConfig.usesSecondaryAnimations(config),
             detailed
         )
         if not result.added then
@@ -214,14 +220,7 @@ local function prepareModel(
         if result.transformatorLodCount ~= nil and result.transformatorLodCount ~= configTable.skipFromLod then
             configTable.skipFromLod = result.transformatorLodCount
         end
-        local params: DynamicTable
-        local existingParams = dynamicTable(configTable.params)
-        if existingParams ~= nil then
-            params = existingParams as DynamicTable
-        else
-            params = {}
-            configTable.params = params
-        end
+        local params = ensureTable(configTable, "params")
         assert(params[constants.RUNTIME_PARAM] == nil,
             "Model already contains the reserved swayingWaying runtime parameter")
         if cameraPlan ~= nil then
@@ -251,13 +250,7 @@ local function prepareModel(
         runtimeConfig.validate(configured)
         params[constants.RUNTIME_PARAM] = configured
 
-        local transformator = dynamicTable(configTable.transformator)
-        if transformator == nil then
-            transformator = {}
-            configTable.transformator = transformator
-        end
-        (transformator as DynamicTable).name = wrapperFor(originalName)
-
+        ensureTable(configTable, "transformator").name = wrapper
         committedReport = result.report
         return finish(true)
     end)

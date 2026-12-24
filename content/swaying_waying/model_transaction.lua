@@ -67,42 +67,57 @@ local function draftGraph(root, scope)
 end
 
 local function resolveNewTables(originals, opaque)
-	local seen = {}
 	local pending = {}
+	local seen = opaque
+	local function resolveReference(entry)
+		local original = originals[entry]
+		if original == nil and not seen[entry] then
+			seen[entry] = true
+			pending[#pending + 1] = entry
+		end
+		return original
+	end
 
 	for draft in pairs(originals) do
-		pending[#pending + 1] = draft
+		for key, value in next, draft do
+			if type(key) == "table" then
+				resolveReference(key)
+			end
+			if type(value) == "table" then
+				resolveReference(value)
+			end
+		end
+		local meta = authorMetatable(draft)
+		if meta ~= nil then
+			resolveReference(meta)
+		end
 	end
+
+	local movedKeys = {}
 	while #pending > 0 do
 		local current = table.remove(pending)
-		if not seen[current] and not opaque[current] then
-			seen[current] = true
-			local keys = {}
-			for key in next, current do
-				keys[#keys + 1] = key
+		for key, value in next, current do
+			if type(key) == "table" and resolveReference(key) ~= nil then
+				movedKeys[#movedKeys + 1] = key
 			end
-			for _, key in ipairs(keys) do
-				local value = current[key]
-				if type(key) == "table" then
-					pending[#pending + 1] = key
-				end
-				if type(value) == "table" then
-					pending[#pending + 1] = value
-				end
-				if originals[current] == nil then
-					local resolvedKey = mapped(key, originals)
-					if type(key) == "table" and originals[key] ~= nil then
-						rawset(current, key, nil)
-					end
-					rawset(current, resolvedKey, mapped(value, originals))
+			if type(value) == "table" then
+				local original = resolveReference(value)
+				if original ~= nil then
+					rawset(current, key, original)
 				end
 			end
-			local meta = authorMetatable(current)
-			if meta ~= nil then
-				pending[#pending + 1] = meta
-				if originals[current] == nil and originals[meta] ~= nil then
-					setmetatable(current, originals[meta])
-				end
+		end
+
+		while #movedKeys > 0 do
+			local key = table.remove(movedKeys)
+			rawset(current, originals[key], current[key])
+			rawset(current, key, nil)
+		end
+		local meta = authorMetatable(current)
+		if meta ~= nil then
+			local original = resolveReference(meta)
+			if original ~= nil then
+				setmetatable(current, original)
 			end
 		end
 	end
@@ -118,11 +133,7 @@ local function commit(originals, opaque)
 		end
 	end
 	for draft, original in pairs(originals) do
-		local removed = {}
 		for key in next, original do
-			removed[#removed + 1] = key
-		end
-		for _, key in ipairs(removed) do
 			rawset(original, key, nil)
 		end
 		for key, value in next, draft do

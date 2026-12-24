@@ -12,34 +12,23 @@ local pcall = _tl_compat and _tl_compat.pcall or pcall
 local runtimeConfig = ug_require("apasz_swaying_waying::/swaying_waying/runtime_config.lua")
 local runtimeState = ug_require("apasz_swaying_waying::/swaying_waying/runtime_state.lua")
 local constants = ug_require("apasz_swaying_waying::/swaying_waying/constants.lua")
-
 local motionConfig = ug_require("apasz_swaying_waying::/swaying_waying/motion_config.lua")
-
 local motion = ug_require("apasz_swaying_waying::/swaying_waying/motion.lua")
-
 local motionResponse = ug_require("apasz_swaying_waying::/swaying_waying/motion_response.lua")
-
 local trackResponse = ug_require("apasz_swaying_waying::/swaying_waying/track_response.lua")
-
 local curveResponse = ug_require("apasz_swaying_waying::/swaying_waying/curve_response.lua")
-
 local curvatureProbe = ug_require("apasz_swaying_waying::/swaying_waying/curvature_probe.lua")
-
 local observeCurvature = curvatureProbe.observe
 local lodProbe = ug_require("apasz_swaying_waying::/swaying_waying/lod_probe.lua")
 local observeLod = lodProbe.observe
 local vehicleResponse = ug_require("apasz_swaying_waying::/swaying_waying/vehicle_response.lua")
-
 local origins = ug_require("apasz_swaying_waying::/swaying_waying/origin_loader.lua")
-
 local logger = ug_require("apasz_swaying_waying::/swaying_waying/logger.lua")
-
+local values = ug_require("apasz_swaying_waying::/swaying_waying/values.lua")
 local transformatorUtil = ug_require("::/scripts/transformator_util.tl")
 
 local vanillaTrain = ug_require("::/vehicle/train/shared/transformator_train.script.tl")
-
 local vanillaTilting = ug_require("::/vehicle/train/shared/transformator_tiltingTrain.script.tl")
-
 local vanillaTram = ug_require("::/vehicle/tram/shared/transformator_tram.script.tl")
 
 local APPROXIMATE_CARRIAGE_SPACING = 20.0
@@ -101,8 +90,8 @@ local function addMotionAnimations(output, section, sample, settings, neutral)
 	end
 end
 
-local function emitMotion(output, settings, state, neutral)
-	local sample = state.sample
+local function emitMotion(output, state, neutral)
+	local settings, sample = state.model, state.sample
 	local distance, sharedDistance = sample.distance, sample.sharedDistance
 	for index = 1, #settings.sections do
 		local section = settings.sections[index]
@@ -144,78 +133,10 @@ local function sharedCoordinate(vehicle, land, distance)
 	return coordinate - lag, sharedAxisReversed, coordinate, lag
 end
 
-local function addSway(params, transfsOutput)
-	local current = params.currentInfo
-	if current == nil or current.landVehicle == nil or current.vehicle == nil or params.vehicleStaticInfo == nil then
-		return true
-	end
-
-	local configured = runtimeConfig.read(params)
-	local staticInfo = params.vehicleStaticInfo
-	local state =
-		runtimeState.get(configured, staticInfo.carriageEntity, staticInfo.purchaseTime, current.world.gameTime)
-
-	if state == nil then
-		return true
-	end
-	local presentState = state
-	local settings = presentState.model
-	if observeLod ~= nil then
-		local observer = observeLod
-		local succeeded, failure = pcall(observer, params, transfsOutput, configured.modelFile)
-		if not succeeded then
-			observeLod = nil
-			warnRuntime("lod-probe-failed", "LOD probe disabled after failure", params, failure)
-		end
-	end
-	local proceduralMotion = settings.proceduralMotionEnabled
-	local curveLean = settings.curveLeanEnabled
-	if not proceduralMotion and not curveLean then
-		return true
-	end
-	if math.abs(current.vehicle.speed) < constants.MIN_MOTION_SPEED and motionResponse.neutral(presentState) then
-		presentState.curveSampleDistance = nil
-
-		motionResponse.update(presentState, current.world.gameTime, 0.0, 0.5)
-		emitMotion(transfsOutput, settings, presentState, true)
-		if observeCurvature ~= nil then
-			observeMotion(params, nil)
-		end
-		return true
-	end
-	local travelDistance = current.landVehicle.wheelAnimationInfo.totalDist
-	local curveTilt = 0.5
-	local averageCurvature = nil
-	if curveLean or (proceduralMotion and settings.curveBalance ~= 0.5) then
-		local previousTime = presentState.responseTime
-		if previousTime ~= nil and current.world.gameTime < previousTime then
-			presentState.curveSampleDistance = nil
-		end
-		curveTilt, averageCurvature = curveResponse.tilt(
-			params.landVehicleApi,
-			current.vehicle.speed,
-			current.landVehicle.reversed,
-			presentState,
-			travelDistance,
-			curveLean
-		)
-
-		if not curveLean then
-			curveTilt = 0.5
-		end
-	end
-	local phaseSeed = params.entityId + staticInfo.carriageEntity
-	local distance = proceduralMotion and travelDistance or 0.0
-	local sharedDistance = distance
-	local sharedAxisReversed = false
-	local sharedBaseDistance, carriageLag = distance, 0.0
-	if proceduralMotion and motionConfig.longWave then
-		sharedDistance, sharedAxisReversed, sharedBaseDistance, carriageLag =
-			sharedCoordinate(current.vehicle, current.landVehicle, distance)
-	end
-	local trackFactor = 1.0
-	local shortWeight = NEUTRAL_TRACK_SHORT_WEIGHT
-	if proceduralMotion and motionConfig.trackResponse and settings.trackInfluence > 0.0 then
+local function responseFactors(params, settings, distance)
+	local current, staticInfo = params.currentInfo, params.vehicleStaticInfo
+	local trackFactor, shortWeight = 1.0, NEUTRAL_TRACK_SHORT_WEIGHT
+	if motionConfig.trackResponse and settings.trackInfluence > 0.0 then
 		trackFactor, shortWeight = trackResponse.response(
 			params.landVehicleApi,
 			staticInfo.carriageEntity,
@@ -231,28 +152,97 @@ local function addSway(params, transfsOutput)
 		end
 	end
 	local vehicleFactor = 1.0
-	if proceduralMotion and motionConfig.vehicleResponse then
-		local maintenanceFactor = 1.0
+	if motionConfig.vehicleResponse then
+		vehicleFactor = settings.vehicleFactor
 		if settings.vehicleVariation > 0.0 then
-			maintenanceFactor = vehicleResponse.maintenanceFactor(current.vehicle.maintenance)
-
+			local maintenance = vehicleResponse.maintenanceFactor(current.vehicle.maintenance)
 			if settings.vehicleVariation ~= 1.0 then
-				maintenanceFactor = vehicleResponse.scaleFromNeutral(maintenanceFactor, settings.vehicleVariation)
+				maintenance = vehicleResponse.scaleFromNeutral(maintenance, settings.vehicleVariation)
 			end
+			vehicleFactor = vehicleFactor * maintenance
 		end
-		vehicleFactor = settings.vehicleFactor * maintenanceFactor
 	end
-	local swayFactor = trackResponse.combinedFactor(trackFactor, vehicleFactor)
+	return trackResponse.combinedFactor(trackFactor, vehicleFactor), shortWeight
+end
 
-	local sample = presentState.sample
-	local motionScale = proceduralMotion
-			and motion.speedFactor(current.vehicle.speed, settings.motion.profile, settings.speedDependent)
-		or 0.0
-	if proceduralMotion and settings.curveBalance ~= 0.5 then
-		motionScale = motionScale * curveResponse.swayFactor(averageCurvature, settings.curveBalance)
+local function addSway(params, transfsOutput)
+	local current = params.currentInfo
+	if current == nil or current.landVehicle == nil or current.vehicle == nil or params.vehicleStaticInfo == nil then
+		return true
 	end
-	motionResponse.update(presentState, current.world.gameTime, motionScale, curveTilt)
-	sample.phaseSeed = phaseSeed
+
+	local configured = runtimeConfig.read(params)
+	local staticInfo = params.vehicleStaticInfo
+	local time = current.world.gameTime
+	local candidate = runtimeState.get(configured, staticInfo.carriageEntity, staticInfo.purchaseTime, time)
+	if candidate == nil then
+		return true
+	end
+	local state = candidate
+	local settings = state.model
+	if observeLod ~= nil then
+		local observer = observeLod
+		local succeeded, failure = pcall(observer, params, transfsOutput, configured.modelFile)
+		if not succeeded then
+			observeLod = nil
+			warnRuntime("lod-probe-failed", "LOD probe disabled after failure", params, failure)
+		end
+	end
+	local proceduralMotion = settings.proceduralMotionEnabled
+	local curveLean = settings.curveLeanEnabled
+	if not proceduralMotion and not curveLean then
+		return true
+	end
+	if math.abs(current.vehicle.speed) < constants.MIN_MOTION_SPEED and motionResponse.neutral(state) then
+		state.curveSampleDistance = nil
+
+		motionResponse.update(state, time, 0.0, 0.5)
+		emitMotion(transfsOutput, state, true)
+		if observeCurvature ~= nil then
+			observeMotion(params, nil)
+		end
+		return true
+	end
+	local travelDistance = current.landVehicle.wheelAnimationInfo.totalDist
+	local curveTilt = 0.5
+	local averageCurvature = nil
+	local scaleOnCurves = proceduralMotion and settings.curveBalance ~= 0.5
+	if curveLean or scaleOnCurves then
+		local previousTime = state.responseTime
+		if previousTime ~= nil and time < previousTime then
+			state.curveSampleDistance = nil
+		end
+		curveTilt, averageCurvature = curveResponse.tilt(
+			params.landVehicleApi,
+			current.vehicle.speed,
+			current.landVehicle.reversed,
+			state,
+			travelDistance,
+			curveLean
+		)
+
+		if not curveLean then
+			curveTilt = 0.5
+		end
+	end
+	local distance = proceduralMotion and travelDistance or 0.0
+	local sharedDistance, sharedAxisReversed = distance, false
+	local sharedBaseDistance, carriageLag = distance, 0.0
+	local swayFactor, shortWeight, motionScale = 1.0, NEUTRAL_TRACK_SHORT_WEIGHT, 0.0
+	if proceduralMotion then
+		if motionConfig.longWave then
+			sharedDistance, sharedAxisReversed, sharedBaseDistance, carriageLag =
+				sharedCoordinate(current.vehicle, current.landVehicle, distance)
+		end
+		swayFactor, shortWeight = responseFactors(params, settings, distance)
+		motionScale = motion.speedFactor(current.vehicle.speed, settings.motion.profile, settings.speedDependent)
+		if scaleOnCurves then
+			motionScale = motionScale * curveResponse.swayFactor(averageCurvature, settings.curveBalance)
+		end
+	end
+	motionResponse.update(state, time, motionScale, curveTilt)
+	local sample = state.sample
+	sample.phaseSeed = params.entityId + staticInfo.carriageEntity
 	sample.sharedPhaseSeed = params.entityId
 	sample.sharedAxisReversed = sharedAxisReversed
 	sample.swayFactor = swayFactor
@@ -264,35 +254,16 @@ local function addSway(params, transfsOutput)
 		settings.secondaryMotionEnabled
 		and proceduralMotion
 		and sample.motionScale > 0.0
-		and presentState.retained
+		and state.retained
 		and settings.sharedWaves
 		and current.vehicle.carriageListLength >= constants.MIN_SHARED_WAVE_CARRIAGES
 	then
-		motion.prepareWaves(presentState, sharedBaseDistance, carriageLag)
+		motion.prepareWaves(state, sharedBaseDistance, carriageLag)
 	end
-	emitMotion(transfsOutput, settings, presentState, false)
+	emitMotion(transfsOutput, state, false)
 	if observeCurvature ~= nil then
 		observeMotion(params, averageCurvature)
 	end
-	return true
-end
-
-local function invokeUpdate(update, capture, params, transfsOutput)
-	update(capture, params, transfsOutput)
-	return true
-end
-
-local function invokeParticles(update, capture, params, particleSystem)
-	update(capture, params, particleSystem)
-	return true
-end
-
-local function invokeGetEmittableModels(callback, capture, params)
-	return callback(capture, params)
-end
-
-local function invokeComputeEmittedModels(callback, capture, params, modelEmitter)
-	callback(capture, params, modelEmitter)
 	return true
 end
 
@@ -304,10 +275,14 @@ local function safeAddSway(params, transfsOutput)
 end
 
 local function wrap(original)
-	return function(captureParams, params, transfsOutput)
-		original(captureParams, params, transfsOutput)
-		safeAddSway(params, transfsOutput)
-	end
+	local update = original.updateFn
+	return {
+		updateFn = function(capture, params, output)
+			update(capture, params, output)
+			safeAddSway(params, output)
+		end,
+		updateParticleSystemFn = original.updateParticleSystemFn,
+	}
 end
 
 local function loadOriginal(params)
@@ -341,11 +316,7 @@ local function validatedModelResources(value)
 	local entries = value
 	local count = 0
 	for index, model in pairs(entries) do
-		if type(index) ~= "number" or type(model) ~= "string" then
-			return nil, "returned an invalid model-resource list"
-		end
-		local numericIndex = index
-		if numericIndex < 1 or numericIndex % 1 ~= 0 then
+		if values.positiveInteger(index) == nil or type(model) ~= "string" then
 			return nil, "returned an invalid model-resource list"
 		end
 		count = count + 1
@@ -358,6 +329,11 @@ local function validatedModelResources(value)
 	return value, nil
 end
 
+local function invoke(callback, capture, params, output)
+	callback(capture, params, output)
+	return true
+end
+
 local function updateAny(_captureParams, params, transfsOutput)
 	local candidate = originalFor(params)
 	if candidate == nil then
@@ -366,9 +342,7 @@ local function updateAny(_captureParams, params, transfsOutput)
 	local original = candidate
 	local update = original.update
 	if update ~= nil then
-		local presentUpdate = update
-		local succeeded, failure = pcall(invokeUpdate, presentUpdate, original.capture, params, transfsOutput)
-
+		local succeeded, failure = pcall(invoke, update, original.capture, params, transfsOutput)
 		if not succeeded then
 			warnRuntime("original-update", "Original vehicle transformator failed", params, failure)
 		end
@@ -384,10 +358,7 @@ local function updateAnyParticles(captureParams, params, particleSystem)
 	local original = candidate
 	local particles = original.particles
 	if particles ~= nil then
-		local presentParticles = particles
-		local succeeded, failure =
-			pcall(invokeParticles, presentParticles, original.particlesCapture, params, particleSystem)
-
+		local succeeded, failure = pcall(invoke, particles, original.particlesCapture, params, particleSystem)
 		if succeeded then
 			return
 		end
@@ -406,7 +377,7 @@ local function getAnyEmittableModels(_captureParams, params)
 	if callback == nil then
 		return {}
 	end
-	local succeeded, result = pcall(invokeGetEmittableModels, callback, original.getEmittableModelsCapture, params)
+	local succeeded, result = pcall(callback, original.getEmittableModelsCapture, params)
 
 	local failure = result
 	if succeeded then
@@ -430,8 +401,7 @@ local function computeAnyEmittedModels(_captureParams, params, modelEmitter)
 	if callback == nil then
 		return
 	end
-	local succeeded, failure =
-		pcall(invokeComputeEmittedModels, callback, original.computeEmittedModelsCapture, params, modelEmitter)
+	local succeeded, failure = pcall(invoke, callback, original.computeEmittedModelsCapture, params, modelEmitter)
 
 	if not succeeded then
 		warnRuntime("original-emitted-models", "Original vehicle model emission failed", params, failure)
@@ -439,18 +409,9 @@ local function computeAnyEmittedModels(_captureParams, params, modelEmitter)
 end
 
 local scripts = {
-	train = {
-		updateFn = wrap(vanillaTrain.train.updateFn),
-		updateParticleSystemFn = vanillaTrain.train.updateParticleSystemFn,
-	},
-	tilting = {
-		updateFn = wrap(vanillaTilting.tiltingTrain.updateFn),
-		updateParticleSystemFn = vanillaTilting.tiltingTrain.updateParticleSystemFn,
-	},
-	tram = {
-		updateFn = wrap(vanillaTram.tram.updateFn),
-		updateParticleSystemFn = vanillaTram.tram.updateParticleSystemFn,
-	},
+	train = wrap(vanillaTrain.train),
+	tilting = wrap(vanillaTilting.tiltingTrain),
+	tram = wrap(vanillaTram.tram),
 	any = {
 		updateFn = updateAny,
 		updateParticleSystemFn = updateAnyParticles,

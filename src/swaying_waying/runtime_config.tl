@@ -26,7 +26,7 @@ local function validate(value: SwayingWaying.ModelRuntimeConfig): SwayingWaying.
     end
     local sections = validation.asTable(value.sections)
     assert(sections ~= nil, "Missing runtime sections")
-    local count = validation.arraySize(sections as SwayingWaying.RawTable)
+    local count = validation.arraySize(sections)
     assert(count ~= nil and count <= constants.MAX_SECTION_COUNT, "Invalid runtime section array")
     for _, section in ipairs(value.sections) do
         assert(type(section) == "table" and validation.nonnegative(section.lag), "Invalid runtime section lag")
@@ -35,5 +35,11 @@ local function validate(value: SwayingWaying.ModelRuntimeConfig): SwayingWaying.
     return resolved
 end
 
-local module: SwayingWaying.RuntimeConfig = { read = read, validate = validate }
+local function usesSecondaryAnimations(config: SwayingWaying.Config): boolean
+    return config.pitchBalance > 0.0 or config.heaveBalance > 0.0
+end
+
+local module: SwayingWaying.RuntimeConfig = {
+    read = read, validate = validate, usesSecondaryAnimations = usesSecondaryAnimations,
+}
 return module

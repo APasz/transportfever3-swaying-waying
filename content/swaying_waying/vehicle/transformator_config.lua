@@ -1,29 +1,18 @@
-local function create(scriptKey)
+local function reference(key, callback)
+	return { fileName = "transformator.script@" .. key .. "." .. callback, params = {} }
+end
+
+local function create(key)
 	local config = {
-		updateScript = {
-			fileName = "transformator.script@" .. scriptKey .. ".updateFn",
-			params = {},
-		},
-		updateParticleSystemScript = {
-			fileName = "transformator.script@" .. scriptKey .. ".updateParticleSystemFn",
-			params = {},
-		},
+		updateScript = reference(key, "updateFn"),
+		updateParticleSystemScript = reference(key, "updateParticleSystemFn"),
 	}
-	if scriptKey == "any" then
-		config.getEmittableModelsScript = {
-			fileName = "transformator.script@any.getEmittableModelsFn",
-			params = {},
-		}
-		config.computeEmittedModelsScript = {
-			fileName = "transformator.script@any.computeEmittedModelsFn",
-			params = {},
-		}
+	if key == "any" then
+		config.getEmittableModelsScript = reference(key, "getEmittableModelsFn")
+		config.computeEmittedModelsScript = reference(key, "computeEmittedModelsFn")
 	end
 	return config
 end
 
-local module = {
-	create = create,
-}
-
+local module = { create = create }
 return module

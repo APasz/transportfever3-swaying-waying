@@ -1,3 +1,4 @@
+local motionSettings = dofile("tests/support/runtime_fixture.lua").motionSettings
 local assertions = dofile("tests/assertions.lua")
 local assertEqual = assertions.equal
 local assertNear = assertions.near
@@ -88,93 +89,32 @@ assertNear(motion.curveLeanDegrees(0.5), 0.0, 0.000001, "straight track is level
 assertNear(motion.curveLeanDegrees(1.0), -1.5, 0.000001, "curve lean is outward")
 assertNear(motion.curveLeanDegrees(0 / 0), 0, 0.000001, "invalid curve tilt is neutral")
 assertNear(
-	motion.animationTime({
-		motionScale = motion.speedFactor(0.0, "DEFAULT"),
-		distance = 0.0,
-		phaseSeed = 1,
-		sharedDistance = 0.0,
-		sharedPhaseSeed = 0,
-		sharedAxisReversed = false,
-		curveTilt = 0.5,
-		swayFactor = 1.0,
-		shortWeight = 0.65,
-	}, {
-		rollIntensity = 1.0,
-		pitchIntensity = 1.0,
-		heaveIntensity = 1.0,
-		curveLeanIntensity = 1.0,
-		modelAxisSign = 1.0,
-		profile = "DEFAULT",
-		secondaryMotionEnabled = true,
-	}),
+	motion.animationTime(sampleAt(0, 0, 1, 0.65), motionSettings()),
 	2500.0,
 	0.000001,
 	"stationary animation is centred"
 )
-assertEqual(motion.animationTime({
-	motionScale = motion.speedFactor(30.0, "DEFAULT"),
-	distance = 123.0,
-	phaseSeed = 11,
-	sharedDistance = 123.0,
-	sharedPhaseSeed = 0,
-	sharedAxisReversed = false,
-	curveTilt = 1.0,
-	swayFactor = 1.0,
-	shortWeight = 0.65,
-}, {
-	rollIntensity = 100.0,
-	pitchIntensity = 1.0,
-	heaveIntensity = 1.0,
-	curveLeanIntensity = 100.0,
-	modelAxisSign = 1.0,
-	profile = "DEFAULT",
-	secondaryMotionEnabled = true,
-}) >= 2500.0 - 8.0 * 277.778, true, "animation is lower-clamped")
-assertEqual(motion.animationTime({
-	motionScale = motion.speedFactor(30.0, "DEFAULT"),
-	distance = 123.0,
-	phaseSeed = 11,
-	sharedDistance = 123.0,
-	sharedPhaseSeed = 0,
-	sharedAxisReversed = false,
-	curveTilt = 0.0,
-	swayFactor = 1.0,
-	shortWeight = 0.65,
-}, {
-	rollIntensity = 100.0,
-	pitchIntensity = 1.0,
-	heaveIntensity = 1.0,
-	curveLeanIntensity = 100.0,
-	modelAxisSign = 1.0,
-	profile = "DEFAULT",
-	secondaryMotionEnabled = true,
-}) <= 2500.0 + 8.0 * 277.778, true, "animation is upper-clamped")
-local responseTestSway = motion.swayDegrees(sampleAt(18.0, 123.0, 11, 0.65), "DEFAULT")
-local responseTestLean = motion.curveLeanDegrees(1.0)
-assertNear(
-	motion.animationTime({
-		motionScale = motion.speedFactor(18.0, "DEFAULT"),
-		distance = 123.0,
-		phaseSeed = 11,
-		sharedDistance = 123.0,
-		sharedPhaseSeed = 0,
-		sharedAxisReversed = false,
-		curveTilt = 1.0,
-		swayFactor = 0.7,
-		shortWeight = 0.65,
-	}, {
-		rollIntensity = 0.5,
-		pitchIntensity = 1.0,
-		heaveIntensity = 1.0,
-		curveLeanIntensity = 1.5,
-		modelAxisSign = 1.0,
-		profile = "DEFAULT",
-		secondaryMotionEnabled = true,
-	}),
-	2500.0 + (responseTestSway * 0.7 * 0.5 + responseTestLean * 1.5) * 277.778,
-	0.000001,
-	"sway and curve-lean intensities are independent"
-)
+do
+	local sample = sampleAt(30, 123, 11, 0.65)
+	local extreme = motionSettings({ rollIntensity = 100, curveLeanIntensity = 100 })
+	sample.curveTilt = 1
+	assert(motion.animationTime(sample, extreme) >= 2500.0 - 8.0 * 277.778, "animation is lower-clamped")
+	sample.curveTilt = 0
+	assert(motion.animationTime(sample, extreme) <= 2500.0 + 8.0 * 277.778, "animation is upper-clamped")
+end
+
+do
+	local sample = sampleAt(18, 123, 11, 0.65)
+	local sway = motion.swayDegrees(sample, "DEFAULT")
+	local lean = motion.curveLeanDegrees(1.0)
+	sample.curveTilt, sample.swayFactor = 1.0, 0.7
+	assertNear(
+		motion.animationTime(sample, motionSettings({ rollIntensity = 0.5, curveLeanIntensity = 1.5 })),
+		2500.0 + (sway * 0.7 * 0.5 + lean * 1.5) * 277.778,
+		0.000001,
+		"sway and curve-lean intensities are independent"
+	)
+end
 
 local stoppedHeave, stoppedPitch = motion.secondaryMotion(sampleAt(0.0, 123.0, 11, 0.65), "DEFAULT", 10.0)
 assertNear(stoppedHeave, 0.0, 0.000001, "stationary vehicles have no procedural heave")
@@ -191,45 +131,9 @@ math.cos = function(value)
 	trigonometricCalls = trigonometricCalls + 1
 	return originalCos(value)
 end
-motion.animationTimes({
-	motionScale = motion.speedFactor(0.0, "DEFAULT"),
-	distance = 123.0,
-	phaseSeed = 11,
-	sharedDistance = 123.0,
-	sharedPhaseSeed = 0,
-	sharedAxisReversed = false,
-	curveTilt = 0.5,
-	swayFactor = 1.0,
-	shortWeight = 0.65,
-}, {
-	rollIntensity = 1.0,
-	pitchIntensity = 1.0,
-	heaveIntensity = 1.0,
-	curveLeanIntensity = 1.0,
-	modelAxisSign = 1.0,
-	profile = "DEFAULT",
-	secondaryMotionEnabled = true,
-}, stationaryGeometry)
+motion.animationTimes(sampleAt(0.0, 123.0, 11, 0.65), motionSettings(), stationaryGeometry)
 assertEqual(trigonometricCalls, 0, "stationary combined motion skips waveform evaluation")
-motion.animationTimes({
-	motionScale = motion.speedFactor(120.0 / 3.6, "DEFAULT"),
-	distance = 123.0,
-	phaseSeed = 11,
-	sharedDistance = 123.0,
-	sharedPhaseSeed = 0,
-	sharedAxisReversed = false,
-	curveTilt = 0.5,
-	swayFactor = 1.0,
-	shortWeight = 0.65,
-}, {
-	rollIntensity = 1.0,
-	pitchIntensity = 1.0,
-	heaveIntensity = 1.0,
-	curveLeanIntensity = 1.0,
-	modelAxisSign = 1.0,
-	profile = "DEFAULT",
-	secondaryMotionEnabled = true,
-}, stationaryGeometry)
+motion.animationTimes(sampleAt(120.0 / 3.6, 123.0, 11, 0.65), motionSettings(), stationaryGeometry)
 math.sin = originalSin
 math.cos = originalCos
 assertEqual(trigonometricCalls, 6, "three-wave combined motion evaluates six trigonometric terms")
@@ -238,36 +142,13 @@ assertEqual(math.abs(movingHeave) <= 0.02, true, "default heave remains within t
 assertEqual(math.abs(movingPitch) <= 0.2, true, "default pitch remains within 0.2 degrees")
 assertEqual(math.abs(movingHeave) > 0.000001, true, "moving vehicles receive vertical motion")
 assertEqual(math.abs(movingPitch) > 0.000001, true, "moving vehicles receive longitudinal rocking")
-local heaveTime, pitchTime = motion.secondaryAnimationTimes(0.02, 0.2, 1.0, {
-	rollIntensity = 1.0,
-	pitchIntensity = 1.0,
-	heaveIntensity = 1.0,
-	curveLeanIntensity = 1.0,
-	modelAxisSign = 1.0,
-	profile = "DEFAULT",
-	secondaryMotionEnabled = true,
-})
+local heaveTime, pitchTime = motion.secondaryAnimationTimes(0.02, 0.2, 1.0, motionSettings())
 assertNear(heaveTime, 3000.0, 0.000001, "two centimetres maps to the heave animation")
 assertNear(pitchTime, 3000.0, 0.000001, "0.2 degrees maps to the pitch animation")
-local _, mirroredPitchTime = motion.secondaryAnimationTimes(0.02, 0.2, 1.0, {
-	rollIntensity = 1.0,
-	pitchIntensity = 1.0,
-	heaveIntensity = 1.0,
-	curveLeanIntensity = 1.0,
-	modelAxisSign = -1.0,
-	profile = "DEFAULT",
-	secondaryMotionEnabled = true,
-})
+local _, mirroredPitchTime = motion.secondaryAnimationTimes(0.02, 0.2, 1.0, motionSettings({ modelAxisSign = -1.0 }))
 assertNear(mirroredPitchTime, 2000.0, 0.000001, "mirrored models reverse pitch without reversing heave")
-local balancedHeaveTime, balancedPitchTime = motion.secondaryAnimationTimes(0.02, 0.2, 1.0, {
-	rollIntensity = 1.0,
-	pitchIntensity = 1.5,
-	heaveIntensity = 0.5,
-	curveLeanIntensity = 1.0,
-	modelAxisSign = 1.0,
-	profile = "DEFAULT",
-	secondaryMotionEnabled = true,
-})
+local balancedHeaveTime, balancedPitchTime =
+	motion.secondaryAnimationTimes(0.02, 0.2, 1.0, motionSettings({ pitchIntensity = 1.5, heaveIntensity = 0.5 }))
 assertNear(balancedHeaveTime, 2750.0, 0.000001, "heave balance scales vertical movement independently")
 assertNear(balancedPitchTime, 3250.0, 0.000001, "pitch balance scales rocking independently")
 
@@ -277,58 +158,39 @@ for _, sample in ipairs({
 	{ speed = 120.0 / 3.6, distance = 123.0, profile = "DEFAULT", wheelbase = 10.0, modelAxisSign = 1.0 },
 	{ speed = 160.0 / 3.6, distance = -41.0, profile = "SLOW", wheelbase = 18.0, modelAxisSign = -1.0 },
 }) do
-	local combinedRoll, combinedHeave, combinedPitch = motion.animationTimes({
-		motionScale = motion.speedFactor(sample.speed, sample.profile),
-		distance = sample.distance,
-		phaseSeed = 11,
-		sharedDistance = sample.distance,
-		sharedPhaseSeed = 0,
-		sharedAxisReversed = false,
-		curveTilt = 0.75,
-		swayFactor = 0.9,
-		shortWeight = 0.6,
-	}, {
-		rollIntensity = 1.25,
-		pitchIntensity = 1.25,
-		heaveIntensity = 1.25,
-		curveLeanIntensity = 0.8,
-		modelAxisSign = sample.modelAxisSign,
-		profile = "DEFAULT",
-		secondaryMotionEnabled = true,
-	}, motion.secondaryGeometry(sample.profile, sample.wheelbase))
-	local separateRoll = motion.animationTime({
-		motionScale = motion.speedFactor(sample.speed, sample.profile),
-		distance = sample.distance,
-		phaseSeed = 11,
-		sharedDistance = sample.distance,
-		sharedPhaseSeed = 0,
-		sharedAxisReversed = false,
-		curveTilt = 0.75,
-		swayFactor = 0.9,
-		shortWeight = 0.6,
-	}, {
-		rollIntensity = 1.25,
-		pitchIntensity = 1.0,
-		heaveIntensity = 1.0,
-		curveLeanIntensity = 0.8,
-		modelAxisSign = sample.modelAxisSign,
-		profile = sample.profile,
-		secondaryMotionEnabled = true,
-	})
+	local input = sampleAt(sample.speed, sample.distance, 11, 0.6, sample.profile)
+	input.curveTilt, input.swayFactor = 0.75, 0.9
+	local combinedRoll, combinedHeave, combinedPitch = motion.animationTimes(
+		input,
+		motionSettings({
+			rollIntensity = 1.25,
+			pitchIntensity = 1.25,
+			heaveIntensity = 1.25,
+			curveLeanIntensity = 0.8,
+			modelAxisSign = sample.modelAxisSign,
+		}),
+		motion.secondaryGeometry(sample.profile, sample.wheelbase)
+	)
+	local separateRoll = motion.animationTime(
+		input,
+		motionSettings({
+			rollIntensity = 1.25,
+			curveLeanIntensity = 0.8,
+			modelAxisSign = sample.modelAxisSign,
+			profile = sample.profile,
+		})
+	)
 	local sampledHeave, sampledPitch = motion.secondaryMotion(
 		sampleAt(sample.speed, sample.distance, 11, 0.6, sample.profile),
 		sample.profile,
 		sample.wheelbase
 	)
-	local separateHeave, separatePitch = motion.secondaryAnimationTimes(sampledHeave, sampledPitch, 0.9, {
-		rollIntensity = 1.0,
-		pitchIntensity = 1.25,
-		heaveIntensity = 1.25,
-		curveLeanIntensity = 1.0,
-		modelAxisSign = sample.modelAxisSign,
-		profile = "DEFAULT",
-		secondaryMotionEnabled = true,
-	})
+	local separateHeave, separatePitch = motion.secondaryAnimationTimes(
+		sampledHeave,
+		sampledPitch,
+		0.9,
+		motionSettings({ pitchIntensity = 1.25, heaveIntensity = 1.25, modelAxisSign = sample.modelAxisSign })
+	)
 	assertNear(combinedRoll, separateRoll, 0.000001, "combined roll matches the independent calculation")
 	assertNear(combinedHeave, separateHeave, 0.000001, "combined heave matches the independent calculation")
 	assertNear(combinedPitch, separatePitch, 0.000001, "combined pitch matches the independent calculation")
@@ -400,15 +262,7 @@ for _, irregular in ipairs({ false, true }) do
 	for _, mode in ipairs({ { carriageLag = true, seed = 73 }, { carriageLag = false, seed = 31 } }) do
 		motionConfig.carriageLag = mode.carriageLag
 		for profileName in pairs(referenceProfiles) do
-			local settings = {
-				rollIntensity = 1.0,
-				pitchIntensity = 1.0,
-				heaveIntensity = 1.0,
-				curveLeanIntensity = 0.0,
-				modelAxisSign = 1.0,
-				profile = profileName,
-				secondaryMotionEnabled = true,
-			}
+			local settings = motionSettings({ curveLeanIntensity = 0.0, profile = profileName })
 			for _, wheelbase in ipairs({ 2.0, 10.0, 30.0 }) do
 				local geometry = motion.secondaryGeometry(profileName, wheelbase)
 				assertEqual(geometry, motion.secondaryGeometry(profileName, wheelbase), "three-wave geometry is cached")
@@ -528,15 +382,7 @@ do
 	local sample = sampleAt(60.0, 123.0, 31, 0.65)
 	sample.sharedDistance = 83.0
 	sample.sharedPhaseSeed = 11
-	local settings = {
-		rollIntensity = 1.0,
-		pitchIntensity = 1.0,
-		heaveIntensity = 1.0,
-		curveLeanIntensity = 0.0,
-		modelAxisSign = 1.0,
-		profile = "DEFAULT",
-		secondaryMotionEnabled = true,
-	}
+	local settings = motionSettings({ curveLeanIntensity = 0.0 })
 	motionConfig.shortWave = false
 	motionConfig.thirdWave = false
 	for _, profileName in ipairs({ "QUICK", "DEFAULT", "SLOW" }) do
@@ -627,15 +473,7 @@ do
 	local sample = sampleAt(12.0, 123.0, 31, 0.65)
 	sample.sharedDistance = 83.0
 	sample.sharedPhaseSeed = 11
-	local settings = {
-		rollIntensity = 1.0,
-		pitchIntensity = 1.0,
-		heaveIntensity = 1.0,
-		curveLeanIntensity = 1.0,
-		modelAxisSign = 1.0,
-		profile = "DEFAULT",
-		secondaryMotionEnabled = true,
-	}
+	local settings = motionSettings()
 	local geometry = motion.secondaryGeometry("DEFAULT", 10.0)
 	local function frame()
 		return { motion.animationTimes(sample, settings, geometry) }

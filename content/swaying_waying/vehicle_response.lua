@@ -32,9 +32,8 @@ local function scaleFromNeutral(factor, variation)
 	if factor ~= factor then
 		return NEUTRAL_FACTOR
 	end
-	local presentVariation = clamp(variation, 0.0, MAX_VARIATION)
-
-	return NEUTRAL_FACTOR + (factor - NEUTRAL_FACTOR) * presentVariation
+	local scale = clamp(variation, 0.0, MAX_VARIATION)
+	return NEUTRAL_FACTOR + (factor - NEUTRAL_FACTOR) * scale
 end
 
 local module = {

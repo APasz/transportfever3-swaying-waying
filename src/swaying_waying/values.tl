@@ -8,6 +8,12 @@ local function dynamicTable(value: any): DynamicTable | nil
     return nil
 end
 
+local function optionalTable(owner: DynamicTable, key: string): DynamicTable | nil
+    local value = owner[key]
+    assert(value == nil or type(value) == "table", "Expected a table for " .. key)
+    return value as DynamicTable | nil
+end
+
 local function dynamicArray(value: any): {any} | nil
     if type(value) == "table" then
         return value as {any}
@@ -17,6 +23,10 @@ end
 
 local function safeNodeSuffix(name: string): string
     return (name:gsub("[^%w_]", "_"))
+end
+
+local function finite(value: any): boolean
+    return type(value) == "number" and (value as number) > -math.huge and (value as number) < math.huge
 end
 
 local function nonnegative(value: any): boolean
@@ -42,18 +52,14 @@ local function positiveInteger(value: any): integer | nil
     return nil
 end
 
-local function denseArraySize(value: DynamicTable): integer | nil
-    local count = 0
-    local highest = 0
-    for key in pairs(value) do
-        if type(key) ~= "number"
-            or (key as number) < 1.0
-            or (key as number) ~= math.floor(key as number)
-        then
-            return nil
-        end
+local function denseArraySize(value: any): integer | nil
+    if type(value) ~= "table" then return nil end
+    local count, highest = 0, 0
+    for key in pairs(value as DynamicTable) do
+        local index = positiveInteger(key)
+        if index == nil then return nil end
         count = count + 1
-        if (key as integer) > highest then highest = key as integer end
+        if index > highest then highest = index end
     end
     return highest == count and count or nil
 end
@@ -69,9 +75,11 @@ end
 
 local module: SwayingWaying.Values = {
     asTable = dynamicTable,
+    optionalTable = optionalTable,
     clamp = clamp,
     asArray = dynamicArray,
     nodeSuffix = safeNodeSuffix,
+    finite = finite,
     nonnegative = nonnegative,
     nonnegativeInteger = nonnegativeInteger,
     wheelbase = validWheelbase,

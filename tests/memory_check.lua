@@ -1,17 +1,8 @@
-local function sourceFor(settings, mode)
-	return {
-		schema = 2,
-		revision = 1,
-		modelFile = "tests::/memory.mdl",
-		originalTransformator = "::/vehicle/train/shared/default_train.trf",
-		carrier = "RAIL",
-		profile = "DEFAULT",
-		axisReversed = false,
-		vehicleFactor = 1,
-		wheelbase = 10,
-		sections = {},
-		settings = settings.resolve({ intensity = 1, memoryUsage = mode }),
-	}
+local fixture = dofile("tests/support/runtime_fixture.lua")
+
+local function sourceFor(harness, mode)
+	local settings = harness.require("apasz_swaying_waying::/swaying_waying/settings.lua")
+	return fixture.model(harness, "tests::/memory.mdl", settings.resolve({ intensity = 1, memoryUsage = mode }))
 end
 
 local referencePose
@@ -23,7 +14,7 @@ for index, mode in ipairs({ "Low", "Standard", "High" }) do
 	local runtime = harness.require("apasz_swaying_waying::/swaying_waying/runtime_state.lua")
 	local track = harness.require("apasz_swaying_waying::/swaying_waying/track_response.lua")
 	local budget = harness.require("apasz_swaying_waying::/swaying_waying/memory_policy.lua").budget(mode)
-	local source = sourceFor(settings, mode)
+	local source = sourceFor(harness, mode)
 	local histories, queries = {}, 0
 	local api = {
 		getBaseEdgeInfo = function()
@@ -105,5 +96,23 @@ for index, mode in ipairs({ "Low", "Standard", "High" }) do
 	else
 		referencePose = pose
 	end
+end
+
+do
+	local harness = dofile("tests/support/harness.lua").new()
+	local constants = harness.require("apasz_swaying_waying::/swaying_waying/constants.lua")
+	constants.MAX_RUNTIME_VEHICLE_STATES = 4
+	local runtime = harness.require("apasz_swaying_waying::/swaying_waying/runtime_state.lua")
+	local memory = harness.require("apasz_swaying_waying::/swaying_waying/memory_policy.lua")
+	for revision, mode in ipairs({ "Low", "Standard", "Low" }) do
+		local source = sourceFor(harness, mode)
+		source.revision = revision
+		local capacity = memory.budget(mode).carriages
+		for entity = 1, capacity do
+			assert(runtime.get(source, entity, 1, revision).retained)
+		end
+		assert(not runtime.get(source, capacity + 1, 1, revision).retained)
+	end
+	assert(#harness.warnings == 2, "returning to a previous memory budget must not repeat its warning")
 end
 print("Memory budget checks passed")

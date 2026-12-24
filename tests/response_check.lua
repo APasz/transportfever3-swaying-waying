@@ -257,6 +257,28 @@ assertNear(
 	"cold tunnel state infers adjacent normal track"
 )
 
+do
+	local bridge = {
+		getBaseEdgeInfo = function(_, offset)
+			if offset == 0 then
+				return baseEdge(1, { constants.SMOOTHER_TAG }, offset)
+			end
+			return baseEdge(0, { constants.TRACK_ROUGH_TAG }, offset)
+		end,
+		getVehicleEdgeInfo = function()
+			return { speedLimit = 160 / 3.6 }
+		end,
+	}
+	for _, distance in ipairs({ 0, 100 }) do
+		assertNear(
+			trackResponse.factor(bridge, 1015, 1, distance, constants.DEFAULT_SAMPLE_DISTANCE),
+			constants.SMOOTH_FACTOR,
+			0.000001,
+			"bridge modifiers use the line speed without stacking inferred track tags"
+		)
+	end
+end
+
 for structure = 1, 2 do
 	for conflictIndex, conflicts in ipairs({
 		{ constants.TRACK_ROUGH_TAG, constants.TRACK_SMOOTH_TAG },

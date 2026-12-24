@@ -22,18 +22,10 @@ local TWO_PI = 2.0 * math.pi
 local VERTICAL_PHASE_OFFSET = 0.37 * TWO_PI
 local VERTICAL_SHORT_SIN = math.sin(VERTICAL_PHASE_OFFSET)
 local VERTICAL_SHORT_COS = math.cos(VERTICAL_PHASE_OFFSET)
-local VERTICAL_LONG_SIN = math.sin(
-    VERTICAL_PHASE_OFFSET * LONG_PHASE_MULTIPLIER
-)
-local VERTICAL_LONG_COS = math.cos(
-    VERTICAL_PHASE_OFFSET * LONG_PHASE_MULTIPLIER
-)
-local VERTICAL_THIRD_SIN = math.sin(
-    VERTICAL_PHASE_OFFSET * THIRD_PHASE_MULTIPLIER
-)
-local VERTICAL_THIRD_COS = math.cos(
-    VERTICAL_PHASE_OFFSET * THIRD_PHASE_MULTIPLIER
-)
+local VERTICAL_LONG_SIN = math.sin(VERTICAL_PHASE_OFFSET * LONG_PHASE_MULTIPLIER)
+local VERTICAL_LONG_COS = math.cos(VERTICAL_PHASE_OFFSET * LONG_PHASE_MULTIPLIER)
+local VERTICAL_THIRD_SIN = math.sin(VERTICAL_PHASE_OFFSET * THIRD_PHASE_MULTIPLIER)
+local VERTICAL_THIRD_COS = math.cos(VERTICAL_PHASE_OFFSET * THIRD_PHASE_MULTIPLIER)
 local VERTICAL_PROFILE_MAX_METRES = 0.025
 local HEAVE_MAX_METRES = 0.02
 local PITCH_MAX_DEGREES = 0.2
@@ -222,6 +214,42 @@ local function preparedMotion(
             + thirdSin * thirdWave.pitchSin + thirdCos * thirdWave.pitchCos) or 0.0
 end
 
+local function createCarriageWaves(state: SwayingWaying.CarriageState, basis: SwayingWaying.WaveBasis,
+    longSeed: integer, carriageLag: number): SwayingWaying.CarriageWaves
+    local sample = state.sample
+    local profile = PROFILES[state.model.motion.profile]
+    local phase = phaseForSeed(sample.phaseSeed)
+    local longPhase = (longSeed == sample.phaseSeed and phase or phaseForSeed(longSeed)) * LONG_PHASE_MULTIPLIER
+    local rotations: {SwayingWaying.SectionWaveRotations} = {}
+    for index, section in ipairs(state.model.sections) do
+        local lag = config.sectionLag and section.lag or 0.0
+        local shortAngle = phase - TWO_PI * lag / profile.shortWaveLength
+        local thirdAngle = phase * THIRD_PHASE_MULTIPLIER - TWO_PI * lag / profile.thirdWaveLength
+        local sharedLag = carriageLag + (sample.sharedAxisReversed and -lag or lag)
+        local longAngle = longPhase - TWO_PI * sharedLag / SHARED_LONG_WAVELENGTH
+        local geometry = section.geometry
+        rotations[index] = {
+            geometry = geometry,
+            shortWave = waveRotation(shortAngle, VERTICAL_SHORT_SIN, VERTICAL_SHORT_COS,
+                geometry.shortHalfSin, geometry.shortHalfCos, 1.0 - THIRD_WEIGHT, 1.0),
+            longWave = waveRotation(longAngle, VERTICAL_LONG_SIN, VERTICAL_LONG_COS,
+                geometry.longHalfSin, geometry.longHalfCos, 1.0 - THIRD_WEIGHT, sample.sharedAxisReversed and -1.0 or 1.0),
+            thirdWave = waveRotation(thirdAngle, VERTICAL_THIRD_SIN, VERTICAL_THIRD_COS,
+                geometry.thirdHalfSin, geometry.thirdHalfCos, THIRD_WEIGHT, 1.0),
+        }
+    end
+    return {
+        phaseSeed = sample.phaseSeed,
+        longPhaseSeed = longSeed,
+        carriageLag = carriageLag,
+        sharedAxisReversed = sample.sharedAxisReversed,
+        sectionLagEnabled = config.sectionLag,
+        basis = basis,
+        rotations = rotations,
+        rotation = rotations[1],
+    }
+end
+
 local function prepareWaves(
     state: SwayingWaying.CarriageState,
     sharedBaseDistance: number,
@@ -276,41 +304,9 @@ local function prepareWaves(
         or (waves as SwayingWaying.CarriageWaves).sharedAxisReversed ~= sample.sharedAxisReversed
         or (waves as SwayingWaying.CarriageWaves).sectionLagEnabled ~= config.sectionLag
     then
-        local profileName = state.model.motion.profile
-        local profile = PROFILES[profileName]
-        local phase = phaseForSeed(sample.phaseSeed)
-        local longPhase = (longSeed == sample.phaseSeed and phase or phaseForSeed(longSeed)) * LONG_PHASE_MULTIPLIER
-        local rotations: {SwayingWaying.SectionWaveRotations} = {}
-        for index, section in ipairs(state.model.sections) do
-            local lag = config.sectionLag and section.lag or 0.0
-            local shortAngle = phase - TWO_PI * lag / profile.shortWaveLength
-            local thirdAngle = phase * THIRD_PHASE_MULTIPLIER - TWO_PI * lag / profile.thirdWaveLength
-            local sharedLag = carriageLag + (sample.sharedAxisReversed and -lag or lag)
-            local longAngle = longPhase - TWO_PI * sharedLag / SHARED_LONG_WAVELENGTH
-            local geometry = section.geometry
-            rotations[index] = {
-                geometry = geometry,
-                shortWave = waveRotation(shortAngle, VERTICAL_SHORT_SIN, VERTICAL_SHORT_COS,
-                    geometry.shortHalfSin, geometry.shortHalfCos, 1.0 - THIRD_WEIGHT, 1.0),
-                longWave = waveRotation(longAngle, VERTICAL_LONG_SIN, VERTICAL_LONG_COS,
-                    geometry.longHalfSin, geometry.longHalfCos, 1.0 - THIRD_WEIGHT, sample.sharedAxisReversed and -1.0 or 1.0),
-                thirdWave = waveRotation(thirdAngle, VERTICAL_THIRD_SIN, VERTICAL_THIRD_COS,
-                    geometry.thirdHalfSin, geometry.thirdHalfCos, THIRD_WEIGHT, 1.0),
-            }
-        end
-        waves = {
-            phaseSeed = sample.phaseSeed,
-            longPhaseSeed = longSeed,
-            carriageLag = carriageLag,
-            sharedAxisReversed = sample.sharedAxisReversed,
-            sectionLagEnabled = config.sectionLag,
-            basis = basis,
-            rotations = rotations,
-            rotation = rotations[1],
-        }
+        waves = createCarriageWaves(state, basis, longSeed, carriageLag)
         state.waves = waves
     end
-    local present = waves as SwayingWaying.CarriageWaves
     local values = basis.values
     -- These are exact-input caches, independent of callback order and history.
     local regularShort = hasRegularShortWave()
@@ -335,7 +331,7 @@ local function prepareWaves(
     elseif not config.thirdWave then
         values.thirdSin, values.thirdCos, basis.thirdDistance = 0.0, 0.0, nil
     end
-    sample.waves = present
+    sample.waves = waves
 end
 
 local function sectionWaves(state: SwayingWaying.CarriageState, index: integer)
@@ -410,12 +406,7 @@ local function blendedWave(
     local longWave = config.longWave and math.sin(longAngle) or 0.0
     local thirdWave = config.thirdWave and math.sin(thirdAngle) or 0.0
     longWave = orientShared(longWave, sample)
-    return blend(
-        config.shortWave and shortWave or 0.0,
-        longWave,
-        config.thirdWave and thirdWave or 0.0,
-        clamp(sample.shortWeight, 0.0, 1.0)
-    )
+    return blend(shortWave, longWave, thirdWave, clamp(sample.shortWeight, 0.0, 1.0))
 end
 
 local function irregularRoll(sample: SwayingWaying.MotionSample, profile: SwayProfile, sway: number): number
@@ -446,27 +437,17 @@ local function secondaryGeometry(
     profileName: SwayingWayingMotionProfile,
     wheelbase: number
 ): SwayingWaying.MotionGeometry
-    local presentWheelbase = clamp(
-        wheelbase,
-        constants.MIN_WHEELBASE,
-        constants.MAX_WHEELBASE
-    )
+    local presentWheelbase = clamp(wheelbase, constants.MIN_WHEELBASE, constants.MAX_WHEELBASE)
     local profileCache = geometryCache[profileName]
     local cached = cache.get(profileCache, presentWheelbase)
     if cached ~= nil then
         return cached as SwayingWaying.MotionGeometry
     end
     local profile = PROFILES[profileName]
-    local halfWheelbase = presentWheelbase * 0.5
-    local shortOffset = TWO_PI
-        * halfWheelbase
-        / profile.shortWaveLength
-    local longOffset = TWO_PI
-        * halfWheelbase
-        / SHARED_LONG_WAVELENGTH
-    local thirdOffset = TWO_PI
-        * halfWheelbase
-        / profile.thirdWaveLength
+    local halfCycle = TWO_PI * (presentWheelbase * 0.5)
+    local shortOffset = halfCycle / profile.shortWaveLength
+    local longOffset = halfCycle / SHARED_LONG_WAVELENGTH
+    local thirdOffset = halfCycle / profile.thirdWaveLength
     local geometry: SwayingWaying.MotionGeometry = {
         profile = profileName,
         wheelbase = presentWheelbase,
@@ -504,13 +485,13 @@ local function waveMotion(
         2.0 * (cosine * verticalCos - sine * verticalSin) * halfSin
 end
 
-local function combinedMotionAtScale(
+local function combinedMotion(
     sample: SwayingWaying.MotionSample,
-    profile: SwayProfile,
     geometry: SwayingWaying.MotionGeometry,
-    motionScale: number,
     rollEnabled: boolean
 ): number, number, number
+    local motionScale = sample.motionScale
+    local profile = PROFILES[geometry.profile]
     rollEnabled = config.roll and rollEnabled
     if motionScale <= 0.0 or not (rollEnabled or config.pitch or config.heave) then
         return 0.0, 0.0, 0.0
@@ -593,9 +574,7 @@ local function secondaryMotion(
     profileName: SwayingWayingMotionProfile,
     wheelbase: number
 ): number, number
-    local profile = PROFILES[profileName]
-    local _, heave, pitch = combinedMotionAtScale(sample, profile,
-        secondaryGeometry(profileName, wheelbase), sample.motionScale, false)
+    local _, heave, pitch = combinedMotion(sample, secondaryGeometry(profileName, wheelbase), false)
     return heave, pitch
 end
 
@@ -673,15 +652,7 @@ local function animationTimes(
         return rollAnimationTime(sample, settings, geometry.profile),
             SECONDARY_CENTRE_MS, SECONDARY_CENTRE_MS
     end
-    local profile = PROFILES[geometry.profile]
-    local motionScale = sample.motionScale
-    local sway, heave, pitch = combinedMotionAtScale(
-        sample,
-        profile,
-        geometry,
-        motionScale,
-        settings.rollIntensity > 0.0
-    )
+    local sway, heave, pitch = combinedMotion(sample, geometry, settings.rollIntensity > 0.0)
     local rollTime = animationTimeFromSway(sway, sample, settings)
     local heaveTime, pitchTime = secondaryAnimationTimes(heave, pitch, sample.swayFactor, settings)
     return rollTime, heaveTime, pitchTime

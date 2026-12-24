@@ -9,18 +9,7 @@ local ipairs = _tl_compat and _tl_compat.ipairs or ipairs
 local math = _tl_compat and _tl_compat.math or math
 local pairs = _tl_compat and _tl_compat.pairs or pairs
 local analysis = ug_require("apasz_swaying_waying::/swaying_waying/model_analysis.lua")
-local activeLodRoots = analysis.activeRoots
-local validateSectionGroups = analysis.validateSections
-local placementBodyTargetsByLod = analysis.placementTargets
-local bodyTargetsByLod = analysis.bodyTargets
-local automaticSections = analysis.sections
 local policy = ug_require("apasz_swaying_waying::/swaying_waying/model_policy.lua")
-local injectionLodCount = policy.lodCount
-local modelAxisSignFor = policy.axisSign
-local pivotHeight = policy.pivot
-local inferredWheelbase = policy.wheelbase
-local vehiclePlacementData = policy.placement
-local axleNames = policy.axles
 local authoring = ug_require("apasz_swaying_waying::/swaying_waying/model_authoring.lua")
 local bindings = ug_require("apasz_swaying_waying::/swaying_waying/animation_bindings.lua")
 local constants = ug_require("apasz_swaying_waying::/swaying_waying/constants.lua")
@@ -58,11 +47,6 @@ local function onlyMappedTarget(targets)
 	return result
 end
 
-local function isAxleBranch(value, branches)
-	local candidate = dynamicTable(value)
-	return candidate ~= nil and branches[candidate] == true
-end
-
 local function indexFixedPlacementBranches(placementGroups, movingTargets, branches, index)
 	for group in pairs(placementGroups) do
 		if not movingTargets[group] then
@@ -80,47 +64,36 @@ local function indexFixedPlacementBranches(placementGroups, movingTargets, branc
 	end
 end
 
-local function recordBodyGroup(groups, name)
-	if groups ~= nil then
-		(groups)[name ~= "" and name or "<unnamed>"] = true
+local function registerGroup(targets, name, wrapped, retargetPlacement)
+	targets.attachments[name] = wrapped.contentName
+	if retargetPlacement then
+		targets.placements[name] = wrapped.swayName
 	end
 end
 
 local function registerTargets(nodeName, wrapped, context, isRoot, retargetPlacement)
-	if nodeName ~= "" then
-		context.model.references.attachments[nodeName] = wrapped.contentName
-		if retargetPlacement then
-			context.model.references.placements[nodeName] = wrapped.swayName
-		end
+	local groups = context.bodyGroups
+	if groups ~= nil then
+		(groups)[nodeName ~= "" and nodeName or "<unnamed>"] = true
 	end
-	if isRoot then
-		context.model.references.attachments[ROOT_NODE_NAME] = wrapped.contentName
-		if retargetPlacement then
-			context.model.references.placements[ROOT_NODE_NAME] = wrapped.swayName
-		end
+	if nodeName ~= "" then
+		registerGroup(context.model.references, nodeName, wrapped, retargetPlacement)
+	end
+	if isRoot and nodeName ~= ROOT_NODE_NAME then
+		registerGroup(context.model.references, ROOT_NODE_NAME, wrapped, retargetPlacement)
 	end
 end
 
-local function wrapTargetGroups(node, targets, animationsByGroup, defaultAnimations, context, isRoot, retargetPlacement)
+local function wrapTargetGroups(node, targets, animations, context, isRoot, retargetPlacement)
 	local nodeName = nodes.name(node, "")
 	if targets[nodeName] then
-		local animations = animationsByGroup ~= nil and (animationsByGroup)[nodeName] or defaultAnimations
 		local wrapped = nodes.wrap(node, context, isRoot, animations, nil)
-		if wrapped ~= nil then
-			recordBodyGroup(context.bodyGroups, nodeName)
-			registerTargets(nodeName, wrapped, context, isRoot, retargetPlacement)
-			return 1
+		if wrapped == nil then
+			local registry = context.model.wrappers
+			wrapped = nodes.wrapLocator(node, animations, registry, nil, nodes.wrapperNames(nodeName, isRoot, registry))
 		end
-		local locator = nodes.wrapLocator(
-			node,
-			animations,
-			context.model.wrappers,
-			nil,
-			nodes.wrapperNames(nodeName, isRoot, context.model.wrappers)
-		)
-		if locator ~= nil then
-			recordBodyGroup(context.bodyGroups, nodeName)
-			registerTargets(nodeName, locator, context, isRoot, retargetPlacement)
+		if wrapped ~= nil then
+			registerTargets(nodeName, wrapped, context, isRoot, retargetPlacement)
 			return 1
 		end
 	end
@@ -129,16 +102,7 @@ local function wrapTargetGroups(node, targets, animationsByGroup, defaultAnimati
 	local children = node.children
 	if children ~= nil then
 		for _, child in ipairs(children) do
-			count = count
-				+ wrapTargetGroups(
-					child,
-					targets,
-					animationsByGroup,
-					defaultAnimations,
-					context,
-					false,
-					retargetPlacement
-				)
+			count = count + wrapTargetGroups(child, targets, animations, context, false, retargetPlacement)
 		end
 	end
 	return count
@@ -155,31 +119,22 @@ local function wrapMixedBranches(node, context, isRoot, animations)
 		return 0
 	end
 
-	local hasAxleBranch = false
-	local hasFreeBranch = nodes.hasContent(node) or context.model.emissionGroups[nodeName] == true
-	for _, child in ipairs(children) do
-		if isAxleBranch(child, context.fixedBranches) then
-			hasAxleBranch = true
-		else
-			hasFreeBranch = true
-		end
+	local hasFixed, hasFree = nodes.childBranches(children, context.fixedBranches)
+	if not hasFixed then
+		return 0
 	end
-
-	if hasAxleBranch and hasFreeBranch then
+	if hasFree or nodes.hasContent(node) or context.model.emissionGroups[nodeName] then
 		local wrapped = nodes.wrap(node, context, isRoot, animations, nil)
 		if wrapped ~= nil then
-			recordBodyGroup(context.bodyGroups, nodeName)
 			registerTargets(nodeName, wrapped, context, isRoot, true)
 			return 1
 		end
 	end
 
 	local count = 0
-	if hasAxleBranch then
-		for _, child in ipairs(children) do
-			if isAxleBranch(child, context.fixedBranches) then
-				count = count + wrapMixedBranches(child, context, false, animations)
-			end
+	for _, child in ipairs(children) do
+		if context.fixedBranches[child] then
+			count = count + wrapMixedBranches(child, context, false, animations)
 		end
 	end
 	return count
@@ -313,9 +268,8 @@ local function wrapAutomaticLod(root, model, singlePlacementGroup, stableTargets
 			end
 		end
 		indexFixedPlacementBranches(model.placementGroups, stableTargets, context.fixedBranches, index)
-		return wrapTargetGroups(start, stableTargets, nil, animations, context, start == root, false)
+		return wrapTargetGroups(start, stableTargets, animations, context, start == root, false)
 	end
-	local wrappedCount = 0
 	if singlePlacementGroup ~= nil then
 		local body = model.fixedAxleBodies ~= nil and (model.fixedAxleBodies)[root] or nil
 		local container = body or singleBodyContainer(root, model, singlePlacementGroup)
@@ -325,38 +279,38 @@ local function wrapAutomaticLod(root, model, singlePlacementGroup, stableTargets
 		local isRoot = container == root or body ~= nil
 		local wrapped = nodes.wrap(container, context, isRoot, animations, nil)
 		if wrapped ~= nil then
-			recordBodyGroup(bodyGroups, nodes.name(container, ""))
 			local presentWrapped = wrapped
 			model.references.placements[singlePlacementGroup] = presentWrapped.swayName
 			registerTargets(nodes.name(container, ""), presentWrapped, context, isRoot, true)
-			wrappedCount = 1
+			return 1
 		end
 	end
-	if wrappedCount == 0 and next(model.placementGroups) ~= nil then
-		wrappedCount = wrapTargetGroups(root, model.placementGroups, nil, animations, context, true, true)
-	end
-	if wrappedCount == 0 then
-		wrappedCount = wrapMixedBranches(root, context, true, animations)
-	end
-	if wrappedCount == 0 then
-		local wrapped = nodes.wrap(root, context, true, animations, nil)
-		if wrapped ~= nil then
-			recordBodyGroup(bodyGroups, nodes.name(root, ""))
-			registerTargets(nodes.name(root, ""), wrapped, context, true, true)
-			wrappedCount = 1
+	if next(model.placementGroups) ~= nil then
+		local count = wrapTargetGroups(root, model.placementGroups, animations, context, true, true)
+		if count > 0 then
+			return count
 		end
 	end
-	return wrappedCount
+	local count = wrapMixedBranches(root, context, true, animations)
+	if count > 0 then
+		return count
+	end
+	local wrapped = nodes.wrap(root, context, true, animations, nil)
+	if wrapped == nil then
+		return 0
+	end
+	registerTargets(nodes.name(root, ""), wrapped, context, true, true)
+	return 1
 end
 
 local function wrapSectionLod(root, model, sections, lodIndex, animations, retargetPlacement, bodyGroups)
 	local context = lodContext(root, model, bodyGroups)
 	local index = model.indices[root]
-	local targets = {}
-	for _, section in ipairs(sections) do
-		targets[authoring.group(section, lodIndex - 1)] = true
-	end
 	if not retargetPlacement then
+		local targets = {}
+		for _, section in ipairs(sections) do
+			targets[authoring.group(section, lodIndex - 1)] = true
+		end
 		indexFixedPlacementBranches(model.placementGroups, targets, context.fixedBranches, index)
 	end
 	local count = 0
@@ -368,32 +322,15 @@ local function wrapSectionLod(root, model, sections, lodIndex, animations, retar
 			local node = entries[1]
 			local names = nodes.wrapperNames(section.group, section.group == ROOT_NODE_NAME, model.wrappers)
 			local frame = nodes.sectionFrame(node, index, section, model.pivot, lodIndex - 1)
-			local wrapped = nodes.wrap(
-				node,
-				context,
-				node == root,
-				animations ~= nil and (animations)[section.group] or nil,
-				frame,
-				names
-			)
+			local animation = animations ~= nil and (animations)[section.group] or nil
+			local wrapped = nodes.wrap(node, context, node == root, animation, frame, names)
+			if wrapped == nil then
+				local locatorFrame = nodes.sectionFrame(node, index, section, model.pivot, lodIndex - 1, 0.0)
+				wrapped = nodes.wrapLocator(node, animation, model.wrappers, locatorFrame, names)
+			end
 			if wrapped ~= nil then
 				registerTargets(group, wrapped, context, node == root, retargetPlacement)
-				recordBodyGroup(bodyGroups, group)
 				count = count + 1
-			else
-				local locatorFrame = nodes.sectionFrame(node, index, section, model.pivot, lodIndex - 1, 0.0)
-				local locator = nodes.wrapLocator(
-					node,
-					animations ~= nil and (animations)[section.group] or nil,
-					model.wrappers,
-					locatorFrame,
-					names
-				)
-				if locator ~= nil then
-					registerTargets(group, locator, context, node == root, retargetPlacement)
-					recordBodyGroup(bodyGroups, group)
-					count = count + 1
-				end
 			end
 		end
 		if animations ~= nil and count == previousCount then
@@ -457,7 +394,7 @@ local function addSwayNodes(
 		return empty
 	end
 	local activeCount, inheritedCount =
-		injectionLodCount(fileName, lods, transformatorConfig, options, originalTransformator)
+		policy.lodCount(fileName, lods, transformatorConfig, options, originalTransformator)
 
 	local attachmentBindings = references.collect(metadata)
 	local emissionGroups = {}
@@ -466,17 +403,10 @@ local function addSwayNodes(
 			emissionGroups[binding.target] = true
 		end
 	end
-	local placement = vehiclePlacementData(attachmentBindings)
+	local placement = policy.placement(attachmentBindings)
 	local targets = placement.groups
-	local names = axleNames(metadata, fileName)
-	local attachmentTargets = {}
-	local placementTargets = {}
-	local movedMeshes = {}
-	local referenceTargets = {
-		attachments = attachmentTargets,
-		placements = placementTargets,
-		meshes = movedMeshes,
-	}
+	local names = policy.axles(metadata, fileName)
+	local referenceTargets = { attachments = {}, placements = {}, meshes = {} }
 	local indices = analysis.index(lods, names, targets)
 	local diagnostics = {
 		fileName = fileName,
@@ -485,28 +415,24 @@ local function addSwayNodes(
 		emissionGroups = emissionGroups,
 		placementGroups = targets,
 		skinnedBody = "none",
-		pivot = pivotHeight(modelTable),
+		pivot = policy.pivot(modelTable),
 		references = referenceTargets,
 		wrappers = nodes.registry(indices),
 		indices = indices,
 	}
-	local activeRootsCandidate = activeLodRoots(fileName, lods, activeCount)
+	local activeRootsCandidate = analysis.activeRoots(fileName, lods, activeCount)
 	if activeRootsCandidate == nil then
 		reports.skipped(diagnostics, lods, activeCount, "invalid active LOD root")
 		return empty
 	end
 	local activeRoots = activeRootsCandidate
-	local sections = options.sections ~= nil and options.sections or {}
+	local sections = options.sections or {}
 	local sectionMode = options.sections ~= nil and "authored" or "shared"
-	if
-		sectionMode ~= "shared"
-		and not validateSectionGroups(fileName, activeRoots, sections, true, diagnostics.indices)
-	then
+	if sectionMode == "authored" and not analysis.validateSections(fileName, activeRoots, sections, true, indices) then
 		reports.skipped(diagnostics, lods, activeCount, "invalid section groups")
 		return empty
 	end
 
-	local pivot = diagnostics.pivot
 	local singlePlacementGroup = onlyGroup(targets)
 	local automaticBodyTargets = nil
 	if sectionMode == "shared" and next(targets) ~= nil then
@@ -520,15 +446,15 @@ local function addSwayNodes(
 		elseif singlePlacementGroup == ROOT_NODE_NAME then
 			diagnostics.fixedAxleBodies = analysis.fixedAxleBodies(activeRoots, indices, names)
 		elseif singlePlacementGroup == nil then
-			local placed = placementBodyTargetsByLod(activeRoots, targets, indices)
+			local placed = analysis.placementTargets(activeRoots, targets, indices)
 			if placed == nil then
-				automaticBodyTargets = bodyTargetsByLod(activeRoots, names, indices)
+				automaticBodyTargets = analysis.bodyTargets(activeRoots, names, indices)
 				if automaticBodyTargets == nil then
 					reports.skipped(diagnostics, lods, activeCount, "body groups could not be identified")
 					return empty
 				end
 			else
-				local inferred = automaticSections(fileName, activeRoots, (placed)[1], placement, indices)
+				local inferred = analysis.sections(fileName, activeRoots, (placed)[1], placement, indices)
 				if inferred ~= nil then
 					sections = inferred
 					sectionMode = "inferred"
@@ -546,56 +472,58 @@ local function addSwayNodes(
 
 		wheelbases[section.index] = section.wheelbase
 			or options.wheelbase
-			or inferredWheelbase(modelTable, placement, authoring.group(section, 0))
+			or policy.wheelbase(modelTable, placement, authoring.group(section, 0))
 	end
 	if sectionMode == "shared" then
-		wheelbases[1] = options.wheelbase or inferredWheelbase(modelTable, placement, nil)
+		wheelbases[1] = options.wheelbase or policy.wheelbase(modelTable, placement, nil)
 	end
-	local wrappedCounts = detailed and {} or nil
-	local reportedGroups = detailed and {} or nil
-	local modelAxisSign = sectionMode == "shared" and modelAxisSignFor(lods) or 1.0
+	local details = detailed and {} or nil
+	local modelAxisSign = sectionMode == "shared" and policy.axisSign(lods) or 1.0
 
-	for lodIndex = 1, activeCount do
-		local root = activeRoots[lodIndex]
-		local wrappedCount
-		local bodyGroups = detailed and {} or nil
+	local function wrapLod(root, lodIndex, bodyGroups)
+		local active = lodIndex <= activeCount
 		if sectionMode ~= "shared" then
-			wrappedCount = wrapSectionLod(
+			return wrapSectionLod(
 				root,
 				diagnostics,
 				sections,
 				lodIndex,
-				animationsBySection,
+				active and animationsBySection or nil,
 				sectionMode == "authored",
 				bodyGroups
 			)
-		else
-			wrappedCount = wrapAutomaticLod(
-				root,
-				diagnostics,
-				singlePlacementGroup,
-				automaticBodyTargets ~= nil and (automaticBodyTargets)[lodIndex] or nil,
-				automaticAnimations,
-				bodyGroups
-			)
 		end
+
+		local groups = automaticBodyTargets ~= nil and (automaticBodyTargets)[active and lodIndex or 1] or nil
+		return wrapAutomaticLod(
+			root,
+			diagnostics,
+			singlePlacementGroup,
+			groups,
+			active and automaticAnimations or nil,
+			bodyGroups
+		)
+	end
+
+	for lodIndex = 1, activeCount do
+		local bodyGroups = detailed and {} or nil
+		local wrappedCount = wrapLod(activeRoots[lodIndex], lodIndex, bodyGroups)
 		if wrappedCount == 0 then
 			reports.skipped(diagnostics, lods, activeCount, "no body groups wrapped")
 			return empty
 		end
-		if wrappedCounts ~= nil and reportedGroups ~= nil then
-			wrappedCounts[lodIndex] = wrappedCount
-			reportedGroups[lodIndex] = bodyGroups
+		if details ~= nil then
+			(details)[lodIndex] = { groups = bodyGroups, count = wrappedCount }
 		end
 	end
 
 	if activeCount > 0 then
-		local rootTarget = attachmentTargets[ROOT_NODE_NAME]
+		local rootTarget = referenceTargets.attachments[ROOT_NODE_NAME]
 		local defaultLabelTarget = rootTarget
 		local defaultLabels = references.defaultLabels(metadata)
 		local hasDefaultLabel = #defaultLabels > 0
 		if defaultLabelTarget == nil and hasDefaultLabel then
-			defaultLabelTarget = onlyMappedTarget(attachmentTargets)
+			defaultLabelTarget = onlyMappedTarget(referenceTargets.attachments)
 		end
 		local needsInactiveAnchors = activeCount < #lods
 			and (
@@ -605,24 +533,12 @@ local function addSwayNodes(
 
 		if needsInactiveAnchors then
 			for lodIndex = activeCount + 1, #lods do
-				local lod = dynamicTable(lods[lodIndex])
-				local root = lod ~= nil and nodes.get((lod).node) or nil
+				local root = nodes.lodRoot(lods[lodIndex])
 				if root ~= nil then
-					if sectionMode ~= "shared" then
-						wrapSectionLod(root, diagnostics, sections, lodIndex, nil, sectionMode == "authored", nil)
-					else
-						wrapAutomaticLod(
-							root,
-							diagnostics,
-							singlePlacementGroup,
-							automaticBodyTargets ~= nil and (automaticBodyTargets)[1] or nil,
-							nil,
-							nil
-						)
-					end
+					wrapLod(root, lodIndex, nil)
 					ensureInactiveAttachments(root, diagnostics)
 					if rootTarget ~= nil then
-						nodes.ensureRootMotionAnchor(root, pivot, diagnostics.wrappers)
+						nodes.ensureRootMotionAnchor(root, diagnostics.pivot, diagnostics.wrappers)
 					elseif defaultLabelTarget ~= nil then
 						nodes.ensureAttachmentAnchor(root, defaultLabelTarget)
 					end
@@ -639,7 +555,7 @@ local function addSwayNodes(
 	references.validate(attachmentBindings, referenceTargets, indices, nodes.validate(model, indices))
 	return {
 		added = activeCount > 0,
-		attachments = attachmentTargets,
+		attachments = referenceTargets.attachments,
 		wrappers = diagnostics.wrappers,
 		modelAxisSign = modelAxisSign,
 		activeLodCount = activeCount,
@@ -648,19 +564,11 @@ local function addSwayNodes(
 		sections = sections,
 		report = function()
 			reports.applied(diagnostics, activeCount, #lods, #sections)
-			if wrappedCounts == nil or reportedGroups == nil then
+			if details == nil then
 				return
 			end
-			for lodIndex = 1, activeCount do
-				reports.active(
-					diagnostics,
-					lodIndex,
-					lods[lodIndex],
-					activeRoots[lodIndex],
-					reportedGroups[lodIndex],
-					wrappedCounts[lodIndex],
-					nil
-				)
+			for lodIndex, lod in ipairs(details) do
+				reports.active(diagnostics, lodIndex, lods[lodIndex], activeRoots[lodIndex], lod.groups, lod.count, nil)
 			end
 			reports.inactive(diagnostics, lods, activeCount)
 		end,

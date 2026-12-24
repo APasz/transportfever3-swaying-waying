@@ -132,6 +132,31 @@ for index, invalid in ipairs({ 0 / 0, math.huge, -math.huge }) do
 end
 
 do
+	local baseQueries, speedQueries = 0, 0
+	local limit
+	local intermittent = {
+		getBaseEdgeInfo = function(_, offset)
+			baseQueries = baseQueries + 1
+			return offset == 0 and ordinary or nil
+		end,
+		getVehicleEdgeInfo = function()
+			speedQueries = speedQueries + 1
+			if limit then
+				return { speedLimit = limit }
+			end
+		end,
+	}
+	near(track.factor(intermittent, 400, 1, 0, 0), 1, 1e-9, "missing speed starts neutral")
+	assert(baseQueries == 1 and speedQueries == 1, "a missing speed on normal track must not trigger a scan or retry")
+	limit = 100 / 3.6
+	near(track.factor(intermittent, 401, 1, 0, 0), 1.25, 1e-9)
+	for index, invalid in ipairs({ math.huge, 0 / 0, -1, false }) do
+		limit = invalid
+		near(track.factor(intermittent, 401, 1, index * 100, 0), 1.25, 1e-9, "bad speeds preserve learned track")
+	end
+end
+
+do
 	local previousWarnings = #harness.warnings
 	local failingApi = {
 		getBaseEdgeInfo = function()

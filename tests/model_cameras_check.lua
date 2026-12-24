@@ -908,6 +908,35 @@ end
 
 do
 	local model = cameraModel()
+	model.metadata.swayingWaying = { skipFromLod = 1 }
+	model.lods[2] = { visibleTo = 1200 }
+	local cameras = apply(model, "Both", true, false, "tests::/missing_distant_root.mdl")
+	equal(#cameras, 0, "camera additions need a complete LOD hierarchy")
+	assert(model.metadata.transformatorConfig, "an unusable distant camera anchor cannot cancel safe sway")
+	assert(harness.warnings[#harness.warnings]:find("Camera models need a valid root", 1, true))
+end
+
+for _, matching in ipairs({ true, false }) do
+	local model = cameraModel()
+	local first = model.lods[1].node
+	local children = first.children
+	local count = #children
+	model.metadata.seatProvider.seats[1].group = first.name
+	model.lods[2] =
+		{ node = { name = first.name, children = children, transf = matching and first.transf or fixture.identity() } }
+	local cameras = apply(model, "Stable", false, false, "tests::/shared_children.mdl")
+	if matching then
+		equal(#cameras, 1)
+		equal(#children, count + 1, "distinct parents sharing a child list receive just one anchor")
+		samePose(cameraPose(model, cameras[1], 1), cameraPose(model, cameras[1], 2), "shared camera pose")
+	else
+		equal(#cameras, 0, "shared anchors cannot satisfy inconsistent frames")
+		equal(#children, count, "conflicting shared transforms roll back all camera additions")
+	end
+end
+
+do
+	local model = cameraModel()
 	model.lods[2] = { node = model.lods[1].node }
 	model.lods[1].node.children[#model.lods[1].node.children + 1] = {
 		name = "swaying_waying_camera_stable_1",

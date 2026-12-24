@@ -1,41 +1,20 @@
 local runtimeConfig = ug_require("apasz_swaying_waying::/swaying_waying/runtime_config.lua") as SwayingWaying.RuntimeConfig
 local runtimeState = ug_require("apasz_swaying_waying::/swaying_waying/runtime_state.lua") as SwayingWaying.RuntimeState
-local constants = ug_require(
-    "apasz_swaying_waying::/swaying_waying/constants.lua"
-) as SwayingWaying.Constants
-local motionConfig = ug_require(
-    "apasz_swaying_waying::/swaying_waying/motion_config.lua"
-) as SwayingWaying.MotionConfig
-local motion = ug_require(
-    "apasz_swaying_waying::/swaying_waying/motion.lua"
-) as SwayingWaying.Motion
-local motionResponse = ug_require(
-    "apasz_swaying_waying::/swaying_waying/motion_response.lua"
-) as SwayingWaying.MotionResponse
-local trackResponse = ug_require(
-    "apasz_swaying_waying::/swaying_waying/track_response.lua"
-) as SwayingWaying.TrackResponse
-local curveResponse = ug_require(
-    "apasz_swaying_waying::/swaying_waying/curve_response.lua"
-) as SwayingWaying.CurveResponse
-local curvatureProbe = ug_require(
-    "apasz_swaying_waying::/swaying_waying/curvature_probe.lua"
-) as SwayingWaying.CurvatureProbe
+local constants = ug_require("apasz_swaying_waying::/swaying_waying/constants.lua") as SwayingWaying.Constants
+local motionConfig = ug_require("apasz_swaying_waying::/swaying_waying/motion_config.lua") as SwayingWaying.MotionConfig
+local motion = ug_require("apasz_swaying_waying::/swaying_waying/motion.lua") as SwayingWaying.Motion
+local motionResponse = ug_require("apasz_swaying_waying::/swaying_waying/motion_response.lua") as SwayingWaying.MotionResponse
+local trackResponse = ug_require("apasz_swaying_waying::/swaying_waying/track_response.lua") as SwayingWaying.TrackResponse
+local curveResponse = ug_require("apasz_swaying_waying::/swaying_waying/curve_response.lua") as SwayingWaying.CurveResponse
+local curvatureProbe = ug_require("apasz_swaying_waying::/swaying_waying/curvature_probe.lua") as SwayingWaying.CurvatureProbe
 local observeCurvature = curvatureProbe.observe
 local lodProbe = ug_require("apasz_swaying_waying::/swaying_waying/lod_probe.lua") as SwayingWaying.LodProbe
 local observeLod = lodProbe.observe
-local vehicleResponse = ug_require(
-    "apasz_swaying_waying::/swaying_waying/vehicle_response.lua"
-) as SwayingWaying.VehicleResponse
-local origins = ug_require(
-    "apasz_swaying_waying::/swaying_waying/origin_loader.lua"
-) as SwayingWaying.OriginLoader
-local logger = ug_require(
-    "apasz_swaying_waying::/swaying_waying/logger.lua"
-) as SwayingWaying.Logger
-local transformatorUtil = ug_require(
-    "::/scripts/transformator_util.tl"
-) as TransformatorUtil
+local vehicleResponse = ug_require("apasz_swaying_waying::/swaying_waying/vehicle_response.lua") as SwayingWaying.VehicleResponse
+local origins = ug_require("apasz_swaying_waying::/swaying_waying/origin_loader.lua") as SwayingWaying.OriginLoader
+local logger = ug_require("apasz_swaying_waying::/swaying_waying/logger.lua") as SwayingWaying.Logger
+local values = ug_require("apasz_swaying_waying::/swaying_waying/values.lua") as SwayingWaying.Values
+local transformatorUtil = ug_require("::/scripts/transformator_util.tl") as TransformatorUtil
 
 local record ScriptGroup
     updateFn: UpdateFn
@@ -54,20 +33,13 @@ local record TramScripts
     tram: ScriptGroup
 end
 
-local vanillaTrain = ug_require(
-    "::/vehicle/train/shared/transformator_train.script.tl"
-) as TrainScripts
-local vanillaTilting = ug_require(
-    "::/vehicle/train/shared/transformator_tiltingTrain.script.tl"
-) as TiltingScripts
-local vanillaTram = ug_require(
-    "::/vehicle/tram/shared/transformator_tram.script.tl"
-) as TramScripts
+local vanillaTrain = ug_require("::/vehicle/train/shared/transformator_train.script.tl") as TrainScripts
+local vanillaTilting = ug_require("::/vehicle/train/shared/transformator_tiltingTrain.script.tl") as TiltingScripts
+local vanillaTram = ug_require("::/vehicle/tram/shared/transformator_tram.script.tl") as TramScripts
 
 local APPROXIMATE_CARRIAGE_SPACING = 20.0
 local NEUTRAL_TRACK_SHORT_WEIGHT = constants.NEUTRAL_TRACK_SHORT_WEIGHT
 local NEUTRAL_ROLL_TIME, NEUTRAL_HEAVE_TIME, NEUTRAL_PITCH_TIME = motion.neutralAnimationTimes()
-local type DynamicTable = SwayingWaying.RawTable
 
 local enum RuntimeFailure
     "curvature-probe-failed"
@@ -128,11 +100,10 @@ end
 
 local function emitMotion(
     output: Transformator.TransfOutput,
-    settings: SwayingWaying.CompiledMotion,
     state: SwayingWaying.CarriageState,
     neutral: boolean
 )
-    local sample = state.sample
+    local settings, sample = state.model, state.sample
     local distance, sharedDistance = sample.distance, sample.sharedDistance
     for index = 1, #settings.sections do
         local section = settings.sections[index]
@@ -177,6 +148,33 @@ local function sharedCoordinate(
     return coordinate - lag, sharedAxisReversed, coordinate, lag
 end
 
+local function responseFactors(params: TransformatorParams, settings: SwayingWaying.CompiledMotion,
+    distance: number): number, number
+    local current, staticInfo = params.currentInfo, params.vehicleStaticInfo
+    local trackFactor, shortWeight = 1.0, NEUTRAL_TRACK_SHORT_WEIGHT
+    if motionConfig.trackResponse and settings.trackInfluence > 0.0 then
+        trackFactor, shortWeight = trackResponse.response(
+            params.landVehicleApi, staticInfo.carriageEntity, staticInfo.purchaseTime,
+            distance, settings.samplingDistance, current.world.gameTime, settings.memoryUsage
+        )
+        if settings.trackInfluence ~= 1.0 then
+            trackFactor, shortWeight = trackResponse.applyInfluence(trackFactor, shortWeight, settings.trackInfluence)
+        end
+    end
+    local vehicleFactor = 1.0
+    if motionConfig.vehicleResponse then
+        vehicleFactor = settings.vehicleFactor
+        if settings.vehicleVariation > 0.0 then
+            local maintenance = vehicleResponse.maintenanceFactor(current.vehicle.maintenance)
+            if settings.vehicleVariation ~= 1.0 then
+                maintenance = vehicleResponse.scaleFromNeutral(maintenance, settings.vehicleVariation)
+            end
+            vehicleFactor = vehicleFactor * maintenance
+        end
+    end
+    return trackResponse.combinedFactor(trackFactor, vehicleFactor), shortWeight
+end
+
 local function addSway(
     params: TransformatorParams,
     transfsOutput: Transformator.TransfOutput
@@ -192,17 +190,11 @@ local function addSway(
 
     local configured = runtimeConfig.read(params)
     local staticInfo = params.vehicleStaticInfo
-    local state = runtimeState.get(
-        configured,
-        staticInfo.carriageEntity,
-        staticInfo.purchaseTime,
-        current.world.gameTime
-    )
-    if state == nil then
-        return true
-    end
-    local presentState = state as SwayingWaying.CarriageState
-    local settings = presentState.model
+    local time = current.world.gameTime
+    local candidate = runtimeState.get(configured, staticInfo.carriageEntity, staticInfo.purchaseTime, time)
+    if candidate == nil then return true end
+    local state = candidate as SwayingWaying.CarriageState
+    local settings = state.model
     if observeLod ~= nil then
         local observer = observeLod as SwayingWaying.LodObserver
         local succeeded, failure = pcall(observer, params, transfsOutput, configured.modelFile)
@@ -217,12 +209,12 @@ local function addSway(
         return true
     end
     if math.abs(current.vehicle.speed) < constants.MIN_MOTION_SPEED
-        and motionResponse.neutral(presentState)
+        and motionResponse.neutral(state)
     then
-        presentState.curveSampleDistance = nil
+        state.curveSampleDistance = nil
         -- Keep the clock current so a long stop does not bypass restart damping.
-        motionResponse.update(presentState, current.world.gameTime, 0.0, 0.5)
-        emitMotion(transfsOutput, settings, presentState, true)
+        motionResponse.update(state, time, 0.0, 0.5)
+        emitMotion(transfsOutput, state, true)
         if observeCurvature ~= nil then
             observeMotion(params, nil)
         end
@@ -231,16 +223,17 @@ local function addSway(
     local travelDistance = current.landVehicle.wheelAnimationInfo.totalDist
     local curveTilt = 0.5
     local averageCurvature: number | nil = nil
-    if curveLean or (proceduralMotion and settings.curveBalance ~= 0.5) then
-        local previousTime = presentState.responseTime
-        if previousTime ~= nil and current.world.gameTime < previousTime then
-            presentState.curveSampleDistance = nil
+    local scaleOnCurves = proceduralMotion and settings.curveBalance ~= 0.5
+    if curveLean or scaleOnCurves then
+        local previousTime = state.responseTime
+        if previousTime ~= nil and time < previousTime then
+            state.curveSampleDistance = nil
         end
         curveTilt, averageCurvature = curveResponse.tilt(
             params.landVehicleApi,
             current.vehicle.speed,
             current.landVehicle.reversed,
-            presentState,
+            state,
             travelDistance,
             curveLean
         )
@@ -248,62 +241,24 @@ local function addSway(
             curveTilt = 0.5
         end
     end
-    local phaseSeed = params.entityId + staticInfo.carriageEntity
     local distance = proceduralMotion and travelDistance or 0.0
-    local sharedDistance = distance
-    local sharedAxisReversed = false
+    local sharedDistance, sharedAxisReversed = distance, false
     local sharedBaseDistance, carriageLag = distance, 0.0
-    if proceduralMotion and motionConfig.longWave then
-        sharedDistance, sharedAxisReversed, sharedBaseDistance, carriageLag = sharedCoordinate(current.vehicle, current.landVehicle, distance)
-    end
-    local trackFactor = 1.0
-    local shortWeight = NEUTRAL_TRACK_SHORT_WEIGHT
-    if proceduralMotion and motionConfig.trackResponse and settings.trackInfluence > 0.0 then
-        trackFactor, shortWeight = trackResponse.response(
-            params.landVehicleApi,
-            staticInfo.carriageEntity,
-            staticInfo.purchaseTime,
-            distance,
-            settings.samplingDistance,
-            current.world.gameTime,
-            settings.memoryUsage
-        )
-        if settings.trackInfluence ~= 1.0 then
-            trackFactor, shortWeight = trackResponse.applyInfluence(
-                trackFactor,
-                shortWeight,
-                settings.trackInfluence
-            )
+    local swayFactor, shortWeight, motionScale = 1.0, NEUTRAL_TRACK_SHORT_WEIGHT, 0.0
+    if proceduralMotion then
+        if motionConfig.longWave then
+            sharedDistance, sharedAxisReversed, sharedBaseDistance, carriageLag =
+                sharedCoordinate(current.vehicle, current.landVehicle, distance)
+        end
+        swayFactor, shortWeight = responseFactors(params, settings, distance)
+        motionScale = motion.speedFactor(current.vehicle.speed, settings.motion.profile, settings.speedDependent)
+        if scaleOnCurves then
+            motionScale = motionScale * curveResponse.swayFactor(averageCurvature, settings.curveBalance)
         end
     end
-    local vehicleFactor = 1.0
-    if proceduralMotion and motionConfig.vehicleResponse then
-        local maintenanceFactor = 1.0
-        if settings.vehicleVariation > 0.0 then
-            maintenanceFactor = vehicleResponse.maintenanceFactor(
-                current.vehicle.maintenance
-            )
-            if settings.vehicleVariation ~= 1.0 then
-                maintenanceFactor = vehicleResponse.scaleFromNeutral(
-                    maintenanceFactor,
-                    settings.vehicleVariation
-                )
-            end
-        end
-        vehicleFactor = settings.vehicleFactor * maintenanceFactor
-    end
-    local swayFactor = trackResponse.combinedFactor(
-        trackFactor,
-        vehicleFactor
-    )
-    local sample = presentState.sample
-    local motionScale = proceduralMotion
-        and motion.speedFactor(current.vehicle.speed, settings.motion.profile, settings.speedDependent) or 0.0
-    if proceduralMotion and settings.curveBalance ~= 0.5 then
-        motionScale = motionScale * curveResponse.swayFactor(averageCurvature, settings.curveBalance)
-    end
-    motionResponse.update(presentState, current.world.gameTime, motionScale, curveTilt)
-    sample.phaseSeed = phaseSeed
+    motionResponse.update(state, time, motionScale, curveTilt)
+    local sample = state.sample
+    sample.phaseSeed = params.entityId + staticInfo.carriageEntity
     sample.sharedPhaseSeed = params.entityId
     sample.sharedAxisReversed = sharedAxisReversed
     sample.swayFactor = swayFactor
@@ -312,53 +267,15 @@ local function addSway(
     sample.sharedDistance = sharedDistance
     sample.waves = nil
     if settings.secondaryMotionEnabled and proceduralMotion and sample.motionScale > 0.0
-        and presentState.retained and settings.sharedWaves
+        and state.retained and settings.sharedWaves
         and current.vehicle.carriageListLength >= constants.MIN_SHARED_WAVE_CARRIAGES
     then
-        motion.prepareWaves(presentState, sharedBaseDistance, carriageLag)
+        motion.prepareWaves(state, sharedBaseDistance, carriageLag)
     end
-    emitMotion(transfsOutput, settings, presentState, false)
+    emitMotion(transfsOutput, state, false)
     if observeCurvature ~= nil then
         observeMotion(params, averageCurvature)
     end
-    return true
-end
-
-local function invokeUpdate(
-    update: UpdateFn,
-    capture: any,
-    params: TransformatorParams,
-    transfsOutput: Transformator.TransfOutput
-): boolean
-    update(capture, params, transfsOutput)
-    return true
-end
-
-local function invokeParticles(
-    update: UpdateParticleSystemFn,
-    capture: any,
-    params: TransformatorParams,
-    particleSystem: Transformator.ParticleSystem
-): boolean
-    update(capture, params, particleSystem)
-    return true
-end
-
-local function invokeGetEmittableModels(
-    callback: GetEmittableModelsFn,
-    capture: any,
-    params: TransformatorParams
-): {string}
-    return callback(capture, params)
-end
-
-local function invokeComputeEmittedModels(
-    callback: ComputeEmittedModelsFn,
-    capture: any,
-    params: TransformatorParams,
-    modelEmitter: Transformator.ModelEmitter
-): boolean
-    callback(capture, params, modelEmitter)
     return true
 end
 
@@ -372,15 +289,15 @@ local function safeAddSway(
     end
 end
 
-local function wrap(original: UpdateFn): UpdateFn
-    return function(
-        captureParams: any,
-        params: TransformatorParams,
-        transfsOutput: Transformator.TransfOutput
-    )
-        original(captureParams, params, transfsOutput)
-        safeAddSway(params, transfsOutput)
-    end
+local function wrap(original: ScriptGroup): SwayingWaying.TransformatorScript
+    local update = original.updateFn
+    return {
+        updateFn = function(capture: any, params: TransformatorParams, output: Transformator.TransfOutput)
+            update(capture, params, output)
+            safeAddSway(params, output)
+        end,
+        updateParticleSystemFn = original.updateParticleSystemFn,
+    }
 end
 
 local function loadOriginal(params: TransformatorParams): SwayingWaying.Origin | nil
@@ -406,14 +323,10 @@ local function validatedModelResources(value: any): {string} | nil, string | nil
     if type(value) ~= "table" then
         return nil, "returned " .. type(value) .. " instead of a model list"
     end
-    local entries = value as DynamicTable
+    local entries = value as SwayingWaying.RawTable
     local count = 0
     for index, model in pairs(entries) do
-        if type(index) ~= "number" or type(model) ~= "string" then
-            return nil, "returned an invalid model-resource list"
-        end
-        local numericIndex = index as number
-        if numericIndex < 1 or numericIndex % 1 ~= 0 then
+        if values.positiveInteger(index) == nil or type(model) ~= "string" then
             return nil, "returned an invalid model-resource list"
         end
         count = count + 1
@@ -424,6 +337,14 @@ local function validatedModelResources(value: any): {string} | nil, string | nil
         end
     end
     return value as {string}, nil
+end
+
+-- Teal infers pcall's result from the callback. Give void engine callbacks
+-- a result slot so the caller can also read the error on failure.
+local function invoke<T>(callback: function(any, TransformatorParams, T), capture: any,
+    params: TransformatorParams, output: T): boolean
+    callback(capture, params, output)
+    return true
 end
 
 local function updateAny(
@@ -438,14 +359,7 @@ local function updateAny(
     local original = candidate as SwayingWaying.Origin
     local update = original.update
     if update ~= nil then
-        local presentUpdate = update as UpdateFn
-        local succeeded, failure = pcall(
-            invokeUpdate,
-            presentUpdate,
-            original.capture,
-            params,
-            transfsOutput
-        )
+        local succeeded, failure = pcall(invoke, update as UpdateFn, original.capture, params, transfsOutput)
         if not succeeded then
             warnRuntime("original-update", "Original vehicle transformator failed", params, failure)
         end
@@ -465,14 +379,8 @@ local function updateAnyParticles(
     local original = candidate as SwayingWaying.Origin
     local particles = original.particles
     if particles ~= nil then
-        local presentParticles = particles as UpdateParticleSystemFn
-        local succeeded, failure = pcall(
-            invokeParticles,
-            presentParticles,
-            original.particlesCapture,
-            params,
-            particleSystem
-        )
+        local succeeded, failure = pcall(invoke, particles as UpdateParticleSystemFn,
+            original.particlesCapture, params, particleSystem)
         if succeeded then
             return
         end
@@ -495,7 +403,6 @@ local function getAnyEmittableModels(
         return {}
     end
     local succeeded, result = pcall(
-        invokeGetEmittableModels,
         callback as GetEmittableModelsFn,
         original.getEmittableModelsCapture,
         params
@@ -527,8 +434,7 @@ local function computeAnyEmittedModels(
         return
     end
     local succeeded, failure = pcall(
-        invokeComputeEmittedModels,
-        callback as ComputeEmittedModelsFn,
+        invoke, callback as ComputeEmittedModelsFn,
         original.computeEmittedModelsCapture,
         params,
         modelEmitter
@@ -538,19 +444,10 @@ local function computeAnyEmittedModels(
     end
 end
 
-local scripts: {string: SwayingWaying.TransformatorScript} = {
-    train = {
-        updateFn = wrap(vanillaTrain.train.updateFn),
-        updateParticleSystemFn = vanillaTrain.train.updateParticleSystemFn,
-    },
-    tilting = {
-        updateFn = wrap(vanillaTilting.tiltingTrain.updateFn),
-        updateParticleSystemFn = vanillaTilting.tiltingTrain.updateParticleSystemFn,
-    },
-    tram = {
-        updateFn = wrap(vanillaTram.tram.updateFn),
-        updateParticleSystemFn = vanillaTram.tram.updateParticleSystemFn,
-    },
+local scripts: {SwayingWaying.ScriptKey: SwayingWaying.TransformatorScript} = {
+    train = wrap(vanillaTrain.train),
+    tilting = wrap(vanillaTilting.tiltingTrain),
+    tram = wrap(vanillaTram.tram),
     any = {
         updateFn = updateAny,
         updateParticleSystemFn = updateAnyParticles,

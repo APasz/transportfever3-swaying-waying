@@ -48,6 +48,7 @@ fi
 "$teal" --werror all check "${sources[@]}"
 staging=$(mktemp -d)
 trap 'rm -rf -- "$staging"' EXIT
+owned=()
 for source in "${sources[@]}"; do
     relative=${source#src/}
     relative=${relative%.tl}.lua
@@ -64,19 +65,19 @@ for source in "${sources[@]}"; do
             echo "Stale shared Lua: content/$relative (regenerate it in its owning module)" >&2
             exit 1
         fi
+    else
+        owned+=("$relative")
     fi
 done
 
 stale=false
-for source in "${sources[@]}"; do
-    relative=${source#src/}
-    relative=${relative%.tl}.lua
-    if [[ -L "$source" ]]; then
+for relative in "${owned[@]}"; do
+    if cmp -s -- "$staging/$relative" "content/$relative"; then
         continue
     elif [[ "$mode" == --generate ]]; then
         mkdir -p -- "$(dirname -- "content/$relative")"
         cp -- "$staging/$relative" "content/$relative"
-    elif ! cmp -s -- "$staging/$relative" "content/$relative"; then
+    else
         echo "Stale generated file: content/$relative" >&2
         stale=true
     fi
@@ -94,7 +95,7 @@ while IFS= read -r -d '' runtime; do
     fi
 done < <(find -L content -type f -name '*.lua' -print0)
 python3 scripts/sync_settings.py "$mode"
-stylua --config-path .stylua.toml --check tests scripts/export_settings.lua scripts/check_game_models.lua scripts/benchmark_motion.lua
+stylua --config-path .stylua.toml --check tests scripts
 if [[ "$isolation" == 1 ]]; then
     echo 'Isolation build: generated switches retain your edits; regression tests use all motion components.'
 fi

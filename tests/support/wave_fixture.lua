@@ -1,13 +1,13 @@
+local motionSettings = dofile("tests/support/runtime_fixture.lua").motionSettings
+
 local function create(motion, profile, consist, carriage, position, sections)
-	local settings = {
+	local settings = motionSettings({
 		rollIntensity = 1.25,
 		pitchIntensity = 0.8,
 		heaveIntensity = 1.1,
 		curveLeanIntensity = 0.75,
-		modelAxisSign = 1,
 		profile = profile,
-		secondaryMotionEnabled = true,
-	}
+	})
 	local runtimeSections = {}
 	for index, lag in ipairs(sections or { 0 }) do
 		runtimeSections[index] = { lag = lag, geometry = motion.secondaryGeometry(profile, 10 + index) }

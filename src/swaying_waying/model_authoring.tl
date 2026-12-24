@@ -33,14 +33,6 @@ local function nonemptyName(value: any): boolean
     return type(value) == "string" and (value as string):match("%S") ~= nil
 end
 
-local function finite(value: any): boolean
-    return type(value) == "number" and value == value and math.abs(value as number) < math.huge
-end
-
-local function lodIndex(value: any): boolean
-    return values.nonnegative(value) and value == math.floor(value as number)
-end
-
 local function readSection(fileName: string, value: any, index: integer): Section | nil
     local path = "swayingWaying.sections[" .. index .. "]"
     local sectionFields = values.asTable(value)
@@ -77,7 +69,7 @@ local function readSection(fileName: string, value: any, index: integer): Sectio
             local coordinates = fields as RawTable
             valid = knownFields(fileName, path .. ".pivot", coordinates, VECTOR_FIELDS) and valid
             for axis in pairs(VECTOR_FIELDS) do
-                if not finite(coordinates[axis]) then
+                if not values.finite(coordinates[axis]) then
                     invalid(fileName, path .. ".pivot." .. axis, "must be a finite coordinate in metres", coordinates[axis])
                     valid = false
                 end
@@ -96,7 +88,7 @@ local function readSection(fileName: string, value: any, index: integer): Sectio
         else
             groupsByLod = {}
             for lod, group in pairs(fields as RawTable) do
-                if not lodIndex(lod) or not nonemptyName(group) then
+                if not values.nonnegativeInteger(lod) or not nonemptyName(group) then
                     invalid(fileName, path .. ".groupsByLod[" .. tostring(lod) .. "]", "must map a non-negative integer LOD to a non-empty group name", group)
                     valid = false
                 else
@@ -151,7 +143,7 @@ local function authorOptions(fileName: string, metadata: RawTable): Options
     end
     if options.sections ~= nil then
         local entries = values.asTable(options.sections)
-        local count = entries ~= nil and values.arraySize(entries as RawTable) or nil
+        local count = values.arraySize(entries)
         if count == nil or count < 1 or count > constants.MAX_SECTION_COUNT then
             invalid(fileName, "swayingWaying.sections", "must be a dense array of 1 to " .. constants.MAX_SECTION_COUNT .. " sections", options.sections)
             result.valid = false

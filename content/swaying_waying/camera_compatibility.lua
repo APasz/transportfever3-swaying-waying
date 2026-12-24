@@ -7,7 +7,6 @@ if (tonumber((_VERSION or ""):match("[%d.]*$")) or 0) < 5.3 then
 end
 local assert = _tl_compat and _tl_compat.assert or assert
 local ipairs = _tl_compat and _tl_compat.ipairs or ipairs
-local math = _tl_compat and _tl_compat.math or math
 local pairs = _tl_compat and _tl_compat.pairs or pairs
 local pcall = _tl_compat and _tl_compat.pcall or pcall
 local values = ug_require("apasz_swaying_waying::/swaying_waying/values.lua")
@@ -81,16 +80,6 @@ local function isolated(fileName, model, stage, update)
 	return succeeded, succeeded and changed
 end
 
-local function restPose(node, index)
-	local pose = nodes.transform(node)
-	local parent = index.parents[node]
-	while parent ~= nil do
-		pose = nodes.multiply(nodes.transform(parent), pose)
-		parent = index.parents[parent]
-	end
-	return pose
-end
-
 local function samePose(left, right)
 	for component = 1, 16 do
 		if left[component] ~= right[component] then
@@ -107,12 +96,11 @@ local function repairRoots(model)
 	local missing = {}
 	local referenceRoot = nil
 	for _, entry in ipairs(lods) do
-		local lod = values.asTable(entry)
-		local root = lod ~= nil and nodes.get((lod).node) or nil
+		local root = nodes.lodRoot(entry)
 		assert(root ~= nil, "Wagon Cameras needs a root in every LOD")
 		local count = counts[root][ROOT_NODE]
 		if count == nil then
-			missing[#missing + 1] = lod
+			missing[#missing + 1] = entry
 		else
 			assert(count == 1, "Ambiguous Wagon Cameras root anchor")
 			referenceRoot = referenceRoot or root
@@ -125,7 +113,7 @@ local function repairRoots(model)
 	if referenceRoot ~= nil then
 		local indices = analysis.index(lods, {}, {})
 		local index = indices[referenceRoot]
-		reference = restPose(index.names[ROOT_NODE][1], index)
+		reference = nodes.worldTransform(index.names[ROOT_NODE][1], index)
 	end
 	local implicit = false
 	for _, entry in ipairs(cameras.positions(model.metadata)) do
@@ -168,10 +156,6 @@ local function repairRoots(model)
 	return true
 end
 
-local function finite(value)
-	return type(value) == "number" and value > -math.huge and value < math.huge
-end
-
 local function layoutOf(model, candidate)
 	local fields = values.asTable(candidate)
 	assert(fields ~= nil, "Invalid Wagon Cameras layout: expected a table")
@@ -199,22 +183,25 @@ local function layoutOf(model, candidate)
 			or layout.carrier == "AIR",
 		"Invalid Wagon Cameras layout: carrier"
 	)
-	local position = values.asArray((default).position)
+	local viewpoint = default
+	local position = viewpoint.position
 	assert(
-		position ~= nil
-			and values.arraySize(position) == 3
-			and finite((position)[1])
-			and finite((position)[2])
-			and finite((position)[3])
-			and finite((default).yaw)
-			and finite((default).fov),
+		values.arraySize(position) == 3
+			and values.finite(position[1])
+			and values.finite(position[2])
+			and values.finite(position[3])
+			and values.finite(viewpoint.yaw)
+			and values.finite(viewpoint.fov),
 		"Invalid Wagon Cameras layout: default viewpoint"
 	)
-	local positions = { { transf = nodes.identity(0), fov = (default).fov } }
+	local positions = { { transf = nodes.identity(0), fov = viewpoint.fov } }
 	for _, group in ipairs(groups) do
 		local body = values.asTable(group)
 		assert(
-			body ~= nil and type((body).name) == "string" and type((body).attach) == "string" and finite((body).center),
+			body ~= nil
+				and type((body).name) == "string"
+				and type((body).attach) == "string"
+				and values.finite((body).center),
 			"Invalid Wagon Cameras layout: body"
 		)
 		positions[#positions + 1] = { group = (body).attach, transf = (body).rest }

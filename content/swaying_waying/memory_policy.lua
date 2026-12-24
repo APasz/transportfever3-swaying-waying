@@ -9,6 +9,8 @@ local assert = _tl_compat and _tl_compat.assert or assert
 local math = _tl_compat and _tl_compat.math or math
 local constants = ug_require("apasz_swaying_waying::/swaying_waying/constants.lua")
 
+local modes = { "Low", "Standard", "High" }
+local DEFAULT_INDEX = 2
 local budgets = {
 	Low = {
 		carriages = math.max(1, math.floor(constants.MAX_RUNTIME_VEHICLE_STATES / 4)),
@@ -19,15 +21,23 @@ local budgets = {
 	High = { carriages = constants.MAX_RUNTIME_VEHICLE_STATES * 4, retention = 300000, sharedWaves = true },
 }
 
-local function budget(mode)
-	local choice = mode
-	if choice == nil then
-		choice = "Standard"
+local function resolveMode(mode)
+	if mode == nil then
+		return modes[DEFAULT_INDEX]
 	end
-	local selected = budgets[choice]
-	assert(selected ~= nil, "Invalid memory usage preset")
-	return selected
+	assert(budgets[mode] ~= nil, "Invalid memory usage preset")
+	return mode
 end
 
-local module = { budget = budget }
+local function budget(mode)
+	return budgets[resolveMode(mode)]
+end
+
+local module = {
+	modes = modes,
+	defaultIndex = DEFAULT_INDEX,
+	defaultMode = modes[DEFAULT_INDEX],
+	resolve = resolveMode,
+	budget = budget,
+}
 return module

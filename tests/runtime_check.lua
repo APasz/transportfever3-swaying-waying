@@ -1,3 +1,5 @@
+local fixture = dofile("tests/support/runtime_fixture.lua")
+local motionSettings = fixture.motionSettings
 local harness = dofile("tests/support/harness.lua").new()
 local moduleOverrides, warnings = harness.overrides, harness.warnings
 local assertions = dofile("tests/assertions.lua")
@@ -190,36 +192,25 @@ local params = {
 	entityId = 11,
 	landVehicleApi = {},
 	transformatorConfigParams = {
-		swayingWaying = {
-			schema = 2,
-			revision = 1,
-			modelFile = "tests::/runtime.mdl",
-			originalTransformator = "::/vehicle/train/shared/default_train.trf",
-			carrier = "RAIL",
-			profile = "DEFAULT",
-			axisReversed = false,
-			vehicleFactor = 1,
-			wheelbase = 10,
-			sections = {},
-			settings = {
-				speedDependent = true,
-				intensity = 1,
-				rollBalance = 1,
-				pitchBalance = 1,
-				heaveBalance = 1,
-				curveLeanIntensity = 1,
-				curveSamplingDistance = 0,
-				trackInfluence = 1,
-				samplingDistance = constants.DEFAULT_SAMPLE_DISTANCE,
-				vehicleVariation = 1,
-			},
-		},
+		swayingWaying = fixture.model(harness, "tests::/runtime.mdl", {
+			speedDependent = true,
+			intensity = 1,
+			rollBalance = 1,
+			pitchBalance = 1,
+			heaveBalance = 1,
+			curveLeanIntensity = 1,
+			curveSamplingDistance = 0,
+			trackInfluence = 1,
+			samplingDistance = constants.DEFAULT_SAMPLE_DISTANCE,
+			vehicleVariation = 1,
+		}),
 	},
 }
 local function refreshRuntimeSettings()
-	params.vehicleStaticInfo.purchaseTime = params.vehicleStaticInfo.purchaseTime + 1
-	params.transformatorConfigParams.swayingWaying.revision = params.transformatorConfigParams.swayingWaying.revision
-		+ 1
+	local static = params.vehicleStaticInfo
+	local config = params.transformatorConfigParams.swayingWaying
+	static.purchaseTime = static.purchaseTime + 1
+	config.revision = config.revision + 1
 end
 scripts.train.updateFn({}, params, output)
 assertEqual(nativeCalls.train, 1, "standard wrapper runs the native transformator")
@@ -227,50 +218,30 @@ assertEqual(type(animationStates.native_train), "number", "native animation stat
 assertEqual(type(animationStates[constants.SWAY_ANIMATION]), "number", "sway uses an independent animation state")
 assertEqual(type(animationStates[constants.PITCH_ANIMATION]), "number", "pitch uses an independent animation state")
 assertEqual(type(animationStates[constants.HEAVE_ANIMATION]), "number", "heave uses an independent animation state")
-assertNear(
-	animationStates[constants.SWAY_ANIMATION],
-	motion.animationTime({
+
+local function expectedSample(distance, swayFactor)
+	return {
 		motionScale = motion.speedFactor(18.0, "DEFAULT"),
-		distance = 123.0,
+		distance = distance,
 		phaseSeed = 18,
-		sharedDistance = 123.0,
+		sharedDistance = distance,
 		sharedPhaseSeed = 11,
 		sharedAxisReversed = false,
 		curveTilt = 0.75,
-		swayFactor = 0.95,
+		swayFactor = swayFactor,
 		shortWeight = 0.65,
-	}, {
-		rollIntensity = 1.0,
-		pitchIntensity = 1.0,
-		heaveIntensity = 1.0,
-		curveLeanIntensity = 1.0,
-		modelAxisSign = 1.0,
-		profile = "DEFAULT",
-		secondaryMotionEnabled = true,
-	}),
+	}
+end
+
+assertNear(
+	animationStates[constants.SWAY_ANIMATION],
+	motion.animationTime(expectedSample(123.0, 0.95), motionSettings()),
 	0.000001,
 	"best-maintained stock reduces sway"
 )
-local expectedHeave, expectedPitch = motion.secondaryMotion({
-	motionScale = motion.speedFactor(18.0, "DEFAULT"),
-	distance = 123.0,
-	phaseSeed = 18,
-	sharedDistance = 123.0,
-	sharedPhaseSeed = 11,
-	sharedAxisReversed = false,
-	curveTilt = 0.75,
-	swayFactor = 0.95,
-	shortWeight = 0.65,
-}, "DEFAULT", 10.0)
-local expectedHeaveTime, expectedPitchTime = motion.secondaryAnimationTimes(expectedHeave, expectedPitch, 0.95, {
-	rollIntensity = 1.0,
-	pitchIntensity = 1.0,
-	heaveIntensity = 1.0,
-	curveLeanIntensity = 1.0,
-	modelAxisSign = 1.0,
-	profile = "DEFAULT",
-	secondaryMotionEnabled = true,
-})
+local expectedHeave, expectedPitch = motion.secondaryMotion(expectedSample(123.0, 0.95), "DEFAULT", 10.0)
+local expectedHeaveTime, expectedPitchTime =
+	motion.secondaryAnimationTimes(expectedHeave, expectedPitch, 0.95, motionSettings())
 assertNear(
 	animationStates[constants.HEAVE_ANIMATION],
 	expectedHeaveTime,
@@ -319,15 +290,12 @@ params.transformatorConfigParams.swayingWaying.settings.pitchBalance = 0.5
 params.transformatorConfigParams.swayingWaying.settings.heaveBalance = 1.5
 refreshRuntimeSettings()
 scripts.train.updateFn({}, params, output)
-local balancedRuntimeHeave, balancedRuntimePitch = motion.secondaryAnimationTimes(expectedHeave, expectedPitch, 0.95, {
-	rollIntensity = 1.0,
-	pitchIntensity = 0.5,
-	heaveIntensity = 1.5,
-	curveLeanIntensity = 1.0,
-	modelAxisSign = 1.0,
-	profile = "DEFAULT",
-	secondaryMotionEnabled = true,
-})
+local balancedRuntimeHeave, balancedRuntimePitch = motion.secondaryAnimationTimes(
+	expectedHeave,
+	expectedPitch,
+	0.95,
+	motionSettings({ pitchIntensity = 0.5, heaveIntensity = 1.5 })
+)
 assertNear(
 	animationStates[constants.HEAVE_ANIMATION],
 	balancedRuntimeHeave,
@@ -378,25 +346,7 @@ refreshRuntimeSettings()
 scripts.train.updateFn({}, params, output)
 assertNear(
 	animationStates[constants.SWAY_ANIMATION],
-	motion.animationTime({
-		motionScale = motion.speedFactor(18.0, "DEFAULT"),
-		distance = 123.0,
-		phaseSeed = 18,
-		sharedDistance = 123.0,
-		sharedPhaseSeed = 11,
-		sharedAxisReversed = false,
-		curveTilt = 0.75,
-		swayFactor = 1.25 * 1.10,
-		shortWeight = 0.65,
-	}, {
-		rollIntensity = 1.0,
-		pitchIntensity = 1.0,
-		heaveIntensity = 1.0,
-		curveLeanIntensity = 1.0,
-		modelAxisSign = 1.0,
-		profile = "DEFAULT",
-		secondaryMotionEnabled = true,
-	}),
+	motion.animationTime(expectedSample(123.0, 1.25 * 1.10), motionSettings()),
 	0.000001,
 	"live maintenance multiplies the authored vehicle response"
 )
@@ -407,25 +357,7 @@ refreshRuntimeSettings()
 scripts.train.updateFn({}, params, output)
 assertNear(
 	animationStates[constants.SWAY_ANIMATION],
-	motion.animationTime({
-		motionScale = motion.speedFactor(18.0, "DEFAULT"),
-		distance = 123.0,
-		phaseSeed = 18,
-		sharedDistance = 123.0,
-		sharedPhaseSeed = 11,
-		sharedAxisReversed = false,
-		curveTilt = 0.75,
-		swayFactor = 1.25,
-		shortWeight = 0.65,
-	}, {
-		rollIntensity = 1.0,
-		pitchIntensity = 1.0,
-		heaveIntensity = 1.0,
-		curveLeanIntensity = 1.0,
-		modelAxisSign = 1.0,
-		profile = "DEFAULT",
-		secondaryMotionEnabled = true,
-	}),
+	motion.animationTime(expectedSample(123.0, 1.25), motionSettings()),
 	0.000001,
 	"disabled vehicle variation removes live maintenance response"
 )
@@ -466,49 +398,13 @@ assertEqual(animationStates[constants.PITCH_ANIMATION], nil, "sectioned vehicles
 assertEqual(animationStates[constants.HEAVE_ANIMATION], nil, "sectioned vehicles do not emit generic heave")
 assertNear(
 	animationStates[constants.SWAY_SECTION_ANIMATION_PREFIX .. 1],
-	motion.animationTime({
-		motionScale = motion.speedFactor(18.0, "DEFAULT"),
-		distance = 123.0,
-		phaseSeed = 18,
-		sharedDistance = 123.0,
-		sharedPhaseSeed = 11,
-		sharedAxisReversed = false,
-		curveTilt = 0.75,
-		swayFactor = 0.95,
-		shortWeight = 0.65,
-	}, {
-		rollIntensity = 1.0,
-		pitchIntensity = 1.0,
-		heaveIntensity = 1.0,
-		curveLeanIntensity = 1.0,
-		modelAxisSign = 1.0,
-		profile = "DEFAULT",
-		secondaryMotionEnabled = true,
-	}),
+	motion.animationTime(expectedSample(123.0, 0.95), motionSettings()),
 	0.000001,
 	"first authored section samples the current distance"
 )
 assertNear(
 	animationStates[constants.SWAY_SECTION_ANIMATION_PREFIX .. 2],
-	motion.animationTime({
-		motionScale = motion.speedFactor(18.0, "DEFAULT"),
-		distance = 115.0,
-		phaseSeed = 18,
-		sharedDistance = 115.0,
-		sharedPhaseSeed = 11,
-		sharedAxisReversed = false,
-		curveTilt = 0.75,
-		swayFactor = 0.95,
-		shortWeight = 0.65,
-	}, {
-		rollIntensity = 1.0,
-		pitchIntensity = 1.0,
-		heaveIntensity = 1.0,
-		curveLeanIntensity = 1.0,
-		modelAxisSign = 1.0,
-		profile = "DEFAULT",
-		secondaryMotionEnabled = true,
-	}),
+	motion.animationTime(expectedSample(115.0, 0.95), motionSettings()),
 	0.000001,
 	"second authored section samples its longitudinal lag"
 )

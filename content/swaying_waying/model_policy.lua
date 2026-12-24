@@ -5,6 +5,7 @@ if (tonumber((_VERSION or ""):match("[%d.]*$")) or 0) < 5.3 then
 		_tl_compat = m
 	end
 end
+local assert = _tl_compat and _tl_compat.assert or assert
 local ipairs = _tl_compat and _tl_compat.ipairs or ipairs
 local math = _tl_compat and _tl_compat.math or math
 local pairs = _tl_compat and _tl_compat.pairs or pairs
@@ -14,6 +15,7 @@ local nodes = ug_require("apasz_swaying_waying::/swaying_waying/model_nodes.lua"
 local vehicleResponse = ug_require("apasz_swaying_waying::/swaying_waying/vehicle_response.lua")
 local compatibility = ug_require("apasz_swaying_waying::/swaying_waying/model_compatibility.lua")
 local validation = ug_require("apasz_swaying_waying::/swaying_waying/values.lua")
+local references = ug_require("apasz_swaying_waying::/swaying_waying/model_references.lua")
 local dynamicTable = validation.asTable
 local dynamicArray = validation.asArray
 local validLodDistance = validation.nonnegative
@@ -22,19 +24,14 @@ local positiveInteger = validation.positiveInteger
 local authoring = ug_require("apasz_swaying_waying::/swaying_waying/model_authoring.lua")
 
 local DEFAULT_PIVOT_HEIGHT = 0.85
-
 local MIN_PIVOT_HEIGHT = 0.45
-
 local MAX_PIVOT_HEIGHT = 1.25
-
 local PIVOT_HEIGHT_RATIO = 0.2
+local WHEELBASE_LENGTH_RATIO = 0.65
 
 local MIN_SWAY_CUTOFF_DISTANCE = 350.0
-
 local SWAY_CUTOFF_DISTANCE = 500.0
-
 local FALLBACK_ACTIVE_LOD_COUNT = 2
-
 local MAX_NODE_DEPTH = constants.MAX_MODEL_NODE_DEPTH
 
 local AUTHORED_MOTION_FILES = {
@@ -76,32 +73,13 @@ local function containsPassenger(values)
 	return false
 end
 
-local function carriesPassengers(transportVehicle)
-	local compartments = dynamicArray(transportVehicle.compartments) or dynamicArray(transportVehicle.compartmentsList)
-	if compartments == nil then
+local function passengerLoad(cargo)
+	local types = dynamicTable(cargo.cargoTypeSet)
+	if types == nil then
 		return false
 	end
-	for _, compartmentValue in ipairs(compartments) do
-		local compartment = dynamicTable(compartmentValue)
-		local loadConfigs = compartment ~= nil and dynamicArray((compartment).loadConfigs) or nil
-		if loadConfigs ~= nil then
-			for _, loadConfigValue in ipairs(loadConfigs) do
-				local loadConfig = dynamicTable(loadConfigValue)
-				local cargoEntry = loadConfig ~= nil and dynamicTable((loadConfig).cargoEntry) or nil
-				local cargoTypeSet = cargoEntry ~= nil and dynamicTable((cargoEntry).cargoTypeSet) or nil
-				if
-					cargoTypeSet ~= nil
-					and (
-						containsPassenger((cargoTypeSet).cargoClassesIncluded)
-						or containsPassenger((cargoTypeSet).cargoTypesIncluded)
-					)
-				then
-					return true
-				end
-			end
-		end
-	end
-	return false
+	local included = types
+	return containsPassenger(included.cargoClassesIncluded) or containsPassenger(included.cargoTypesIncluded)
 end
 
 local function vehicleTags(transportVehicle)
@@ -192,7 +170,7 @@ local function vehicleMotionSettings(fileName, metadata, vehicleVariation)
 	if vehicleVariation > 0.0 then
 		automaticFactor = vehicleResponse.comfortFactor(
 			presentTransportVehicle.comfortFactor,
-			carriesPassengers(presentTransportVehicle)
+			references.visitCargo(presentTransportVehicle, passengerLoad)
 		)
 
 		if vehicleVariation ~= 1.0 then
@@ -330,17 +308,21 @@ local function transformatorName(config)
 	if config == nil then
 		return nil
 	end
-	local transformator = dynamicTable((config).transformator)
+	local transformator = validation.optionalTable(config, "transformator")
 	if transformator == nil then
 		return nil
 	end
 	local name = (transformator).name
-	return type(name) == "string" and name or nil
+	assert(name == nil or type(name) == "string", "Expected a string for transformator.name")
+	if name == "" then
+		return nil
+	end
+	return name
 end
 
 local function hasAuthoredSwayAnimations(model, transformatorConfig)
 	local name = transformatorName(transformatorConfig)
-	if name == nil or name == "" or compatibility.isDirect(name) then
+	if name == nil or compatibility.isDirect(name) then
 		return false
 	end
 	local lodsCandidate = dynamicArray(model.lods)
@@ -353,8 +335,7 @@ local function hasAuthoredSwayAnimations(model, transformatorConfig)
 		return false
 	end
 	for lodIndex = 1, activeCount do
-		local lod = dynamicTable(lods[lodIndex])
-		local root = lod ~= nil and nodes.get((lod).node) or nil
+		local root = nodes.lodRoot(lods[lodIndex])
 		if root == nil or not hasAuthoredMotion(root, {}, 0) then
 			return false
 		end
@@ -364,8 +345,7 @@ end
 
 local function modelAxisSignFor(lods)
 	for _, lodValue in ipairs(lods) do
-		local lod = dynamicTable(lodValue)
-		local root = lod ~= nil and nodes.get((lod).node) or nil
+		local root = nodes.lodRoot(lodValue)
 		if root ~= nil then
 			return nodes.transform(root)[1] < 0 and -1.0 or 1.0
 		end
@@ -382,55 +362,40 @@ local function boundsFrom(value)
 	return dynamicArray(bounds.bbMin), dynamicArray(bounds.bbMax)
 end
 
-local function pivotHeight(model)
-	local minimum = nil
-	local maximum = nil
-	local metadataCandidate = dynamicTable(model.metadata)
-	if metadataCandidate ~= nil then
-		local extent = (metadataCandidate).extent
-		minimum, maximum = boundsFrom(extent)
-	end
-	if minimum == nil or maximum == nil then
-		minimum, maximum = boundsFrom(model.boundingInfo)
-	end
-	if minimum == nil or maximum == nil then
-		return DEFAULT_PIVOT_HEIGHT
-	end
-	local minZ = tonumber((minimum)[3])
-	local maxZ = tonumber((maximum)[3])
-	if minZ == nil or maxZ == nil or maxZ <= minZ then
-		return DEFAULT_PIVOT_HEIGHT
-	end
-	return math.max(MIN_PIVOT_HEIGHT, math.min(MAX_PIVOT_HEIGHT, minZ + (maxZ - minZ) * PIVOT_HEIGHT_RATIO))
-end
-
-local function longitudinalLength(model)
-	local minimum = nil
-	local maximum = nil
+local function modelBounds(model)
 	local metadata = dynamicTable(model.metadata)
 	if metadata ~= nil then
-		minimum, maximum = boundsFrom((metadata).extent)
+		local minimum, maximum = boundsFrom((metadata).extent)
+		if minimum ~= nil and maximum ~= nil then
+			return minimum, maximum
+		end
 	end
+	return boundsFrom(model.boundingInfo)
+end
+
+local function axisExtent(model, axis)
+	local minimum, maximum = modelBounds(model)
 	if minimum == nil or maximum == nil then
-		minimum, maximum = boundsFrom(model.boundingInfo)
+		return nil, nil
 	end
-	if minimum == nil or maximum == nil then
-		return nil
+	local first = tonumber((minimum)[axis])
+	local last = tonumber((maximum)[axis])
+	if not validation.finite(first) or not validation.finite(last) or last <= first then
+		return nil, nil
 	end
-	local minX = tonumber((minimum)[1])
-	local maxX = tonumber((maximum)[1])
-	if
-		minX == nil
-		or maxX == nil
-		or minX ~= minX
-		or maxX ~= maxX
-		or minX <= -math.huge
-		or maxX >= math.huge
-		or maxX <= minX
-	then
-		return nil
+	local span = last - first
+	if not validation.finite(span) then
+		return nil, nil
 	end
-	return maxX - minX
+	return first, span
+end
+
+local function pivotHeight(model)
+	local base, height = axisExtent(model, 3)
+	if base == nil or height == nil then
+		return DEFAULT_PIVOT_HEIGHT
+	end
+	return validation.clamp(base + height * PIVOT_HEIGHT_RATIO, MIN_PIVOT_HEIGHT, MAX_PIVOT_HEIGHT)
 end
 
 local function railVehicleConfig(metadata)
@@ -448,7 +413,7 @@ local function vehiclePlacementData(bindings)
 			local group = binding.target
 			result.groups[group] = true
 			local position = binding.owner.position
-			if type(position) == "number" and position > -math.huge and position < math.huge then
+			if validation.finite(position) then
 				local extent = result.extents[group]
 				if extent == nil then
 					result.extents[group] = { minimum = position, maximum = position, count = 1 }
@@ -470,7 +435,7 @@ local function extentWheelbase(extent)
 	end
 	local present = extent
 	local span = present.maximum - present.minimum
-	if present.count < 2 or span < constants.MIN_WHEELBASE then
+	if present.count < 2 or not validation.finite(span) or span < constants.MIN_WHEELBASE then
 		return nil
 	end
 	return math.min(span, constants.MAX_WHEELBASE)
@@ -495,11 +460,11 @@ local function inferredWheelbase(model, placement, group)
 		end
 	end
 
-	local length = longitudinalLength(model)
+	local _, length = axisExtent(model, 1)
 	if length == nil then
 		return constants.DEFAULT_WHEELBASE
 	end
-	return math.max(constants.MIN_WHEELBASE, math.min(constants.MAX_WHEELBASE, length * 0.65))
+	return validation.clamp(length * WHEELBASE_LENGTH_RATIO, constants.MIN_WHEELBASE, constants.MAX_WHEELBASE)
 end
 
 local function axleNames(metadata, fileName)

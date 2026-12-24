@@ -44,8 +44,7 @@ local INDEXED_ATTACHMENTS = { SEATS, EMITTERS, CAMERAS }
 
 local function originalNodes(model)
 	local lods = validation.asArray(model.lods)
-	local lod = lods ~= nil and validation.asTable((lods)[1]) or nil
-	local root = lod ~= nil and nodes.get((lod).node) or nil
+	local root = lods ~= nil and nodes.lodRoot((lods)[1]) or nil
 	assert(root ~= nil, "Indexed attachment needs LOD 0")
 	return nodes.preorder(root)
 end
@@ -98,7 +97,7 @@ end
 
 local function emissionArray(value, label)
 	local entries = validation.asTable(value)
-	local count = entries ~= nil and validation.arraySize(entries) or nil
+	local count = validation.arraySize(entries)
 	assert(count ~= nil, "Random model " .. label .. " must be a dense array")
 	return entries, count
 end
@@ -200,6 +199,27 @@ local function collectPlacements(metadata)
 	return bindings
 end
 
+local function visitCargo(transport, visit)
+	local compartments = validation.asArray(transport.compartments) or validation.asArray(transport.compartmentsList)
+	if compartments == nil then
+		return false
+	end
+	for _, value in ipairs(compartments) do
+		local group = validation.asTable(value)
+		local loads = group ~= nil and validation.asArray((group).loadConfigs) or nil
+		if loads ~= nil then
+			for _, loadConfig in ipairs(loads) do
+				local fields = validation.asTable(loadConfig)
+				local cargo = fields ~= nil and validation.asTable((fields).cargoEntry) or nil
+				if cargo ~= nil and visit(cargo) then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
 local function collect(metadata)
 	local bindings = collectPlacements(metadata)
 	emissionReferences(metadata, bindings)
@@ -237,19 +257,10 @@ local function collect(metadata)
 	end
 	local transport = validation.asTable(metadata.transportVehicle)
 	if transport ~= nil then
-		local fields = transport
-		local compartments = validation.asArray(fields.compartments) or validation.asArray(fields.compartmentsList)
-		for _, compartment in ipairs(compartments or {}) do
-			local group = validation.asTable(compartment)
-			local loads = group ~= nil and validation.asArray((group).loadConfigs) or nil
-			for _, loadConfig in ipairs(loads or {}) do
-				local loadFields = validation.asTable(loadConfig)
-				local cargo = loadFields ~= nil and validation.asTable((loadFields).cargoEntry) or nil
-				if cargo ~= nil then
-					cargoSeatReferences((cargo).seats, bindings, #seats)
-				end
-			end
-		end
+		visitCargo(transport, function(cargo)
+			cargoSeatReferences(cargo.seats, bindings, #seats)
+			return false
+		end)
 	end
 	return bindings
 end
@@ -308,6 +319,7 @@ end
 
 local module = {
 	seats = seatEntries,
+	visitCargo = visitCargo,
 	resolveIndexed = resolveIndexed,
 	placements = collectPlacements,
 	collect = collect,

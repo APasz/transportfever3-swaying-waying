@@ -12,15 +12,12 @@ local constants = ug_require("apasz_swaying_waying::/swaying_waying/constants.lu
 local values = ug_require("apasz_swaying_waying::/swaying_waying/values.lua")
 local nodes = ug_require("apasz_swaying_waying::/swaying_waying/model_nodes.lua")
 
+local EPSILON = 1e-8
 local BODY_MARGIN = 0.5
 local CAMERA_MATCH_DISTANCE = 0.75
 
-local function finite(value)
-	return type(value) == "number" and value == value and math.abs(value) < math.huge
-end
-
 local function finitePoint(point)
-	return finite(point.x) and finite(point.y) and finite(point.z)
+	return values.finite(point.x) and values.finite(point.y) and values.finite(point.z)
 end
 
 local function read(value)
@@ -50,10 +47,7 @@ local function read(value)
 		used[index] = true
 		assert(camera.kind == "Model" or camera.kind == "Stable" or camera.kind == "Sway", "Unknown camera HUD kind")
 		assert(camera.crewSeat == nil or values.positiveInteger(camera.crewSeat) ~= nil, "Invalid camera HUD crew seat")
-		assert(
-			nodes.validTransform(camera.pose) and nodes.inverse(camera.pose) ~= nil,
-			"Camera HUD poses must be finite, invertible affine matrices"
-		)
+		assert(nodes.validPose(camera.pose), "Camera HUD poses must be finite, invertible affine matrices")
 	end
 	return value
 end
@@ -63,15 +57,15 @@ local function localEye(transform, eye)
 		return nil
 	end
 	for i = 1, 16 do
-		if not finite(transform[i]) then
+		if not values.finite(transform[i]) then
 			return nil
 		end
 	end
 	if
-		math.abs(transform[4]) > 0.00000001
-		or math.abs(transform[8]) > 0.00000001
-		or math.abs(transform[12]) > 0.00000001
-		or math.abs(transform[16] - 1) > 0.00000001
+		math.abs(transform[4]) > EPSILON
+		or math.abs(transform[8]) > EPSILON
+		or math.abs(transform[12]) > EPSILON
+		or math.abs(transform[16] - 1) > EPSILON
 	then
 		return nil
 	end
@@ -79,7 +73,7 @@ local function localEye(transform, eye)
 	local d, e, f = transform[2], transform[6], transform[10]
 	local g, h, i = transform[3], transform[7], transform[11]
 	local determinant = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
-	if math.abs(determinant) < 0.00000001 then
+	if math.abs(determinant) < EPSILON then
 		return nil
 	end
 	local x, y, z = eye.x - transform[13], eye.y - transform[14], eye.z - transform[15]
@@ -94,7 +88,7 @@ end
 local function clip(first, last, minimum, maximum, enter, leave)
 	minimum, maximum = minimum - BODY_MARGIN, maximum + BODY_MARGIN
 	local delta = last - first
-	if math.abs(delta) < 0.00000001 then
+	if math.abs(delta) < EPSILON then
 		if first < minimum or first > maximum then
 			return 1, 0
 		end

@@ -50,6 +50,22 @@ assert(metadata.transformatorConfig.params.randomGroups[1].models[1] == "example
 assert(metadata.transformatorConfig.params.foreign.locators[1] == "body")
 assert(not references.hasReferences(references.collect(metadata), targets))
 do
+	local policy = harness.require("apasz_swaying_waying::/swaying_waying/model_policy.lua")
+	local first, last = { group = "body" }, { group = "body" }
+	local passengers = { cargoTypeSet = { cargoTypesIncluded = { "PASSENGERS" } }, seats = { first } }
+	local transport = {
+		comfortFactor = 0,
+		compartmentsList = {
+			{ loadConfigs = { { cargoEntry = passengers } } },
+			{ loadConfigs = { { cargoEntry = { seats = { last } } } } },
+		},
+	}
+	local model = { transportVehicle = transport }
+	assert(policy.vehicleSettings("tests::/passengers.mdl", model, 1).swayFactor == 1.10)
+	references.retarget(references.collect(model), targets)
+	assert(first.group == "body_content" and last.group == "body_content", "retarget every compartment's seats")
+end
+do
 	local cargo = metadata.transportVehicle.compartments[1].loadConfigs[1].cargoEntry
 	local indices = { 0, 3, 1 }
 	cargo.seats = indices

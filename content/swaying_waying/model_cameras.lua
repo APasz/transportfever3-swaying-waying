@@ -109,8 +109,7 @@ local function cameraLods(model)
 end
 
 local function cameraRoot(entry)
-	local lod = values.asTable(entry)
-	local root = lod ~= nil and nodes.get((lod).node) or nil
+	local root = nodes.lodRoot(entry)
 	assert(root ~= nil, "Camera models need a valid root in every LOD")
 	return root
 end
@@ -138,7 +137,7 @@ local function cameraScope(model)
 	include(model.lods)
 	for _, lod in ipairs(model.lods) do
 		include(lod)
-		branch(lod.node)
+		branch(cameraRoot(lod))
 	end
 	local metadata = model.metadata
 	include(metadata)
@@ -177,6 +176,11 @@ local function named(index, name)
 	return index.names[name]
 end
 
+local function positionArray(value)
+	assert(values.arraySize(value) ~= nil, "Camera positions must be a dense array")
+	return value
+end
+
 local function cameraPositions(metadata)
 	if metadata.cameraConfig == nil then
 		return {}
@@ -187,13 +191,7 @@ local function cameraPositions(metadata)
 	if positions == nil then
 		return {}
 	end
-	local array = values.asArray(positions)
-	assert(array ~= nil and values.arraySize(array) ~= nil, "Camera positions must be a dense array")
-	return array
-end
-
-local function validCameraTransform(value)
-	return nodes.validTransform(value) and nodes.inverse(value) ~= nil
+	return positionArray(positions)
 end
 
 local function cameraEntry(entry)
@@ -201,7 +199,7 @@ local function cameraEntry(entry)
 	assert(candidate ~= nil, "Camera positions must be tables")
 	local camera = candidate
 	assert(camera.group == nil or type(camera.group) == "string", "Camera groups must be node names")
-	assert(validCameraTransform(camera.transf), "Camera transforms must be finite, invertible affine matrices")
+	assert(nodes.validPose(camera.transf), "Camera transforms must be finite, invertible affine matrices")
 	local fov = camera.fov
 	if fov == nil then
 		fov = DEFAULT_FOV
@@ -210,9 +208,14 @@ local function cameraEntry(entry)
 	return camera
 end
 
+local function cameraPose(frame, transform)
+	local pose = nodes.multiply(frame.pose, transform)
+	assert(nodes.validPose(pose), "Camera world transforms must be finite, invertible affine matrices")
+	return pose
+end
+
 local function validate(model, positions)
-	local entries = values.asArray(positions)
-	assert(entries ~= nil and values.arraySize(entries) ~= nil, "Camera positions must be a dense array")
+	local entries = positionArray(positions)
 	nodes.validate(model)
 	local indices = modelIndices(model, nil)
 	for _, entry in ipairs(entries) do
@@ -221,10 +224,7 @@ local function validate(model, positions)
 		for _, index in ipairs(indices) do
 			local frame = named(index, group)
 			assert(frame ~= nil, "Camera anchor must occur exactly once in every LOD: " .. group)
-			assert(
-				validCameraTransform(nodes.multiply((frame).pose, camera.transf)),
-				"Camera world transforms must be finite, invertible affine matrices"
-			)
+			cameraPose(frame, camera.transf)
 		end
 	end
 end
@@ -233,18 +233,15 @@ local function authoredViews(metadata, index)
 	local result = {}
 	for cameraIndex, entry in ipairs(cameraPositions(metadata)) do
 		local position = cameraEntry(entry)
-		local group = position.group
-		local name = group ~= nil and group or ""
+		local name = position.group or ""
 		local frame = named(index, name)
-		local fov = position.fov or DEFAULT_FOV
 		if frame ~= nil then
-			local pose = nodes.multiply((frame).pose, position.transf)
-			assert(validCameraTransform(pose), "Camera world transforms must be finite, invertible affine matrices")
+			local pose = cameraPose(frame, position.transf)
 			result[#result + 1] = {
 				index = cameraIndex,
 				group = name,
 				transf = position.transf,
-				fov = fov,
+				fov = position.fov or DEFAULT_FOV,
 				pose = pose,
 			}
 		end
@@ -421,13 +418,13 @@ end
 local function seatView(index, seat, authored, placement)
 	local group = seat.group
 	local frame = (group == nil or type(group) == "string") and named(index, group or "") or nil
-	if frame == nil or not validCameraTransform(seat.transf) then
+	if frame == nil or not nodes.validPose(seat.transf) then
 		return nil
 	end
 	local standing = seat.animation == "idle" or seat.animation == "walk"
 	local eye = nodes.identity(standing and STANDING_EYE_HEIGHT or SEATED_EYE_HEIGHT)
 	local pose = nodes.multiply((frame).pose, nodes.multiply(seat.transf, eye))
-	if not validCameraTransform(pose) then
+	if not nodes.validPose(pose) then
 		return nil
 	end
 	local preferred = nearbyAuthored(pose, authored)
@@ -614,35 +611,27 @@ local function capture(fileName, model, mode, extra)
 	return plan
 end
 
-local function fixedFrame(index, name)
-	local frame = (named(index, name) or index.root)
+local function safeAncestor(frame, moving)
 	while frame ~= nil do
-		local present = frame
-		if not present.moving and present.cameraSafe then
-			return present
+		local current = frame
+		if current.moving == moving and current.cameraSafe then
+			return current
 		end
-		frame = present.parent
+		frame = current.parent
 	end
 	return nil
 end
 
-local function safeMovingAncestor(frame)
-	while frame ~= nil and (frame).moving do
-		local present = frame
-		if present.cameraSafe then
-			return present
-		end
-		frame = present.parent
-	end
-	return nil
+local function fixedFrame(index, name)
+	return safeAncestor((named(index, name) or index.root), false)
 end
 
 local function movingFrame(index, view, attachments)
-	local source = safeMovingAncestor(named(index, attachments[view.sourceGroup] or view.sourceGroup))
+	local source = safeAncestor(named(index, attachments[view.sourceGroup] or view.sourceGroup), true)
 	if source ~= nil then
 		return source
 	end
-	local section = safeMovingAncestor(named(index, attachments[view.stableGroup] or view.stableGroup))
+	local section = safeAncestor(named(index, attachments[view.stableGroup] or view.stableGroup), true)
 	if section ~= nil then
 		return section
 	end
@@ -656,7 +645,7 @@ local function movingFrame(index, view, attachments)
 			only = frame
 		end
 	end
-	return safeMovingAncestor(only)
+	return safeAncestor(only, true)
 end
 
 local function reusable(camera, view, indices, parents)
@@ -682,6 +671,64 @@ local function reusable(camera, view, indices, parents)
 	return true
 end
 
+local function cameraParents(fileName, view, moving, indices, attachments)
+	local parents = {}
+	for lodIndex, index in ipairs(indices) do
+		local parent = nil
+		if moving then
+			parent = movingFrame(index, view, attachments)
+		end
+
+		if not moving or (parent == nil and lodIndex > 1) then
+			parent = fixedFrame(index, view.stableGroup)
+		end
+		if parent == nil then
+			if lodIndex == 1 then
+				logger.warnOnce(
+					"camera-anchor:" .. fileName .. ":" .. tostring(moving),
+					"No safe "
+						.. (moving and "moving" or "stable")
+						.. " camera anchor outside authored animations on "
+						.. fileName
+				)
+			else
+				logger.warnOnce("camera-lod:" .. fileName, "No safe camera anchor in every LOD on " .. fileName)
+			end
+			return nil
+		end
+		parents[lodIndex] = parent
+	end
+	return parents
+end
+
+local function insertAnchors(name, view, indices, parents)
+	local inserted = {}
+	for lodIndex, parent in ipairs(parents) do
+		local transform = nodes.multiply(frameInverse(parent), view.pose)
+		local children = (parent.node.children or {})
+		local anchor = inserted[children]
+		if anchor ~= nil then
+			assert(
+				samePose(nodes.transform(anchor), transform),
+				"Shared LOD camera anchor has conflicting coordinate frames"
+			)
+		else
+			anchor = { name = name, transf = transform }
+			parent.node.children = children
+			children[#children + 1] = anchor
+			inserted[children] = anchor
+		end
+		indices[lodIndex].names[name] = {
+			node = anchor,
+			parent = parent,
+			pose = view.pose,
+			moving = parent.moving,
+			cameraSafe = parent.cameraSafe,
+			dynamicNode = parent.dynamicNode,
+		}
+	end
+end
+
 local function apply(fileName, model, plan, attachments, wrappers)
 	local added = { positions = {}, rests = {} }
 	if #plan.views == 0 then
@@ -702,23 +749,7 @@ local function apply(fileName, model, plan, attachments, wrappers)
 	})
 	local metadata = model.metadata
 	local existing = authoredViews(metadata, indices[1])
-	local descriptions = config.hudEnabled and {} or nil
-	if descriptions ~= nil then
-		for _, camera in ipairs(existing) do
-			(descriptions)[camera.index] = { index = camera.index, kind = "Model", pose = camera.pose }
-		end
-	end
 	local positionCount = #cameraPositions(metadata)
-	local function describe(camera, view, moving)
-		if descriptions == nil then
-			return
-		end
-		local description = (descriptions)[camera.index]
-		if description.kind == "Model" then
-			description.kind = moving and "Sway" or "Stable"
-			description.crewSeat = view.crewSeat
-		end
-	end
 	local reserved = {}
 	for _, index in ipairs(indices) do
 		for name in pairs(index.names) do
@@ -726,36 +757,17 @@ local function apply(fileName, model, plan, attachments, wrappers)
 		end
 	end
 	local function add(view, moving)
-		local target = nil
-		if moving then
-			target = movingFrame(indices[1], view, attachments)
-		else
-			target = fixedFrame(indices[1], view.stableGroup)
-		end
-		if target == nil then
-			logger.warnOnce(
-				"camera-anchor:" .. fileName .. ":" .. tostring(moving),
-				"No safe "
-					.. (moving and "moving" or "stable")
-					.. " camera anchor outside authored animations on "
-					.. fileName
-			)
+		local candidates = cameraParents(fileName, view, moving, indices, attachments)
+		if candidates == nil then
 			return
 		end
-		local parents = {}
-		for lodIndex, index in ipairs(indices) do
-			local parent = lodIndex == 1 and target
-				or (moving and movingFrame(index, view, attachments) or nil)
-				or fixedFrame(index, view.stableGroup)
-			if parent == nil then
-				logger.warnOnce("camera-lod:" .. fileName, "No safe camera anchor in every LOD on " .. fileName)
-				return
-			end
-			parents[lodIndex] = parent
-		end
+		local parents = candidates
 		for _, camera in ipairs(existing) do
 			if reusable(camera, view, indices, parents) then
-				describe(camera, view, moving)
+				if camera.kind == nil then
+					camera.kind = moving and "Sway" or "Stable"
+					camera.crewSeat = view.crewSeat
+				end
 				return
 			end
 		end
@@ -766,50 +778,19 @@ local function apply(fileName, model, plan, attachments, wrappers)
 		end
 		local name = base .. "_" .. suffix
 		reserved[name] = true
-		local transforms = {}
-		for lodIndex, parent in ipairs(parents) do
-			transforms[lodIndex] = nodes.multiply(frameInverse(parent), view.pose)
-		end
-
-		local inserted = {}
-		for lodIndex, parent in ipairs(parents) do
-			local anchor = inserted[parent.node]
-			if anchor ~= nil then
-				assert(
-					samePose(nodes.transform(anchor), transforms[lodIndex]),
-					"Shared LOD camera anchor has conflicting coordinate frames"
-				)
-			else
-				anchor = { name = name, transf = transforms[lodIndex] }
-				local children = (parent.node.children or {})
-				parent.node.children = children
-				children[#children + 1] = anchor
-				inserted[parent.node] = anchor
-			end
-			indices[lodIndex].names[name] = {
-				node = anchor,
-				parent = parent,
-				pose = view.pose,
-				moving = parent.moving,
-				cameraSafe = parent.cameraSafe,
-				dynamicNode = parent.dynamicNode,
-			}
-		end
+		insertAnchors(name, view, indices, parents)
 		local camera = { group = name, transf = nodes.identity(0), fov = view.fov }
 		added.positions[#added.positions + 1] = camera
 		added.rests[name] = view.pose
-		local authored = {
+		existing[#existing + 1] = {
 			index = positionCount + #added.positions,
 			group = name,
 			transf = camera.transf,
 			pose = view.pose,
 			fov = view.fov,
+			kind = moving and "Sway" or "Stable",
+			crewSeat = view.crewSeat,
 		}
-		existing[#existing + 1] = authored
-		if descriptions ~= nil then
-			(descriptions)[authored.index] = { index = authored.index, kind = "Model", pose = view.pose }
-			describe(authored, view, moving)
-		end
 	end
 	for _, view in ipairs(plan.views) do
 		if plan.mode == "Stable" or plan.mode == "Both" then
@@ -828,7 +809,7 @@ local function apply(fileName, model, plan, attachments, wrappers)
 			positions[#positions + 1] = position
 		end
 	end
-	if descriptions == nil or positionCount + #added.positions == 0 then
+	if not config.hudEnabled or positionCount + #added.positions == 0 then
 		return added, #added.positions > 0
 	end
 	local custom = values.asTable(metadata.metadata)
@@ -839,7 +820,12 @@ local function apply(fileName, model, plan, attachments, wrappers)
 		positions = {},
 	}
 	for _, camera in ipairs(existing) do
-		hud.positions[#hud.positions + 1] = (descriptions)[camera.index]
+		hud.positions[#hud.positions + 1] = {
+			index = camera.index,
+			kind = camera.kind or "Model",
+			pose = camera.pose,
+			crewSeat = camera.crewSeat,
+		}
 	end
 	local payload = (custom or {})
 	local previous = values.asTable(payload[constants.CAMERA_HUD_METADATA_KEY])

@@ -1,3 +1,4 @@
+local fixture = dofile("tests/support/runtime_fixture.lua")
 local harness = dofile("tests/support/harness.lua").new()
 local settings = harness.require("apasz_swaying_waying::/swaying_waying/settings.lua")
 local runtimeConfig = harness.require("apasz_swaying_waying::/swaying_waying/runtime_config.lua")
@@ -8,19 +9,9 @@ runtimeConfig.validate = function(source)
 	return validate(source)
 end
 local state = harness.require("apasz_swaying_waying::/swaying_waying/runtime_state.lua")
-local source = {
-	schema = 2,
-	revision = 1,
-	modelFile = "tests::/shared.mdl",
-	originalTransformator = "authored::/vehicle.trf",
-	carrier = "RAIL",
-	profile = "DEFAULT",
-	axisReversed = false,
-	vehicleFactor = 1,
-	wheelbase = 10,
-	settings = settings.resolve({ intensity = 1 }),
-	sections = { { lag = 0, wheelbase = 10 }, { lag = 12, wheelbase = 8 } },
-}
+local source = fixture.model(harness, "tests::/shared.mdl", settings.resolve({ intensity = 1 }))
+source.originalTransformator = "authored::/vehicle.trf"
+source.sections = { { lag = 0, wheelbase = 10 }, { lag = 12, wheelbase = 8 } }
 local first = assert(state.get(source, 1, 100))
 local second = assert(state.get(source, 2, 100))
 assert(first ~= second and first.sample ~= second.sample, "carriages own separate mutable samples")

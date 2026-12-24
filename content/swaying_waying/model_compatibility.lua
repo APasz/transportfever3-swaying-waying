@@ -187,18 +187,12 @@ local function applySnowPowderCompatibility(fileName, model)
 	end
 end
 
-local REAL_TRACK_CANT_TRANSFORMATORS = {
-	["devers_1::/vehicle/train/devers/devers_train.trf"] = true,
-	["devers_1::/vehicle/train/devers/devers_tilting.trf"] = true,
-	["devers_1::/vehicle/train/devers/devers_tram.trf"] = true,
-	["devers_1::/vehicle/train/devers/devers_any.trf"] = true,
-}
-
-local DIRECT_TRANSFORMATORS = {
+local CANT_DIRECT = {
 	["devers_1::/vehicle/train/devers/devers_train.trf"] = true,
 	["devers_1::/vehicle/train/devers/devers_tilting.trf"] = true,
 	["devers_1::/vehicle/train/devers/devers_tram.trf"] = true,
 }
+local CANT_GENERIC = "devers_1::/vehicle/train/devers/devers_any.trf"
 
 local function normalizedTransformatorName(name)
 	return (name:gsub("^::/", "/"))
@@ -215,8 +209,6 @@ for _, definition in pairs(native) do
 	local sharedName = "::shared/" .. assert(definition.name:match("/shared/(.+)$"))
 	wrappers[normalized] = definition.wrapper
 	wrappers[sharedName] = definition.wrapper
-	DIRECT_TRANSFORMATORS[normalized] = true
-	DIRECT_TRANSFORMATORS[sharedName] = true
 end
 
 local function wrapperFor(name)
@@ -231,7 +223,11 @@ local function usesDirectTransformator(name)
 	if name == nil then
 		return true
 	end
-	return type(name) == "string" and DIRECT_TRANSFORMATORS[normalizedTransformatorName(name)] == true
+	if type(name) ~= "string" then
+		return false
+	end
+	local normalized = normalizedTransformatorName(name)
+	return wrappers[normalized] ~= nil or CANT_DIRECT[normalized] == true
 end
 
 local function collectRestPoses(node, parentTransform, poses, nodeIndex)
@@ -261,7 +257,7 @@ local function clearRealTrackCantRest(params)
 end
 
 local function refreshRealTrackCantRest(fileName, model, originalTransformator, params)
-	if not REAL_TRACK_CANT_TRANSFORMATORS[originalTransformator] then
+	if not CANT_DIRECT[originalTransformator] and originalTransformator ~= CANT_GENERIC then
 		return
 	end
 
@@ -289,8 +285,7 @@ local function refreshRealTrackCantRest(fileName, model, originalTransformator, 
 	local lods = dynamicArray(model.lods)
 	if lods ~= nil then
 		for lodIndex, lodValue in ipairs(lods) do
-			local lod = dynamicTable(lodValue)
-			local root = lod ~= nil and nodes.get((lod).node) or nil
+			local root = nodes.lodRoot(lodValue)
 			if root ~= nil then
 				local poses = {}
 				local nodeCount = collectRestPoses(root, nodes.identity(0.0), poses, 0)

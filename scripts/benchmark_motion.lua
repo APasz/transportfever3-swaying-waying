@@ -1,4 +1,5 @@
-local fixture = dofile("tests/support/wave_fixture.lua")
+local fixture = dofile("tests/support/runtime_fixture.lua")
+local waveState = dofile("tests/support/wave_fixture.lua")
 local frames = tonumber(arg[1] or "120")
 assert(
 	frames and frames >= 1 and frames % 1 == 0,
@@ -14,12 +15,24 @@ local function median(values)
 	return values[math.floor(#values / 2) + 1]
 end
 
+local function newContext()
+	local harness = dofile("tests/support/harness.lua").new()
+	harness.require("apasz_swaying_waying::/swaying_waying/motion_config.lua").carriageLag = motionConfig.carriageLag
+	return harness
+end
+
+local function compare(measurePair)
+	local references, candidates = {}, {}
+	for index = 1, REPEATS do
+		references[index], candidates[index] = measurePair()
+	end
+	return median(references), median(candidates)
+end
+
 local function waves(consistSize, contextCount, secondaryMotion, changingTrack)
 	local contexts, references, states = {}, {}, {}
 	for context = 1, contextCount do
-		local harness = dofile("tests/support/harness.lua").new()
-		harness.require("apasz_swaying_waying::/swaying_waying/motion_config.lua").carriageLag =
-			motionConfig.carriageLag
+		local harness = newContext()
 		contexts[context] = harness.require("apasz_swaying_waying::/swaying_waying/motion.lua")
 		references[context] = baselinePath and dofile(baselinePath) or contexts[context]
 	end
@@ -28,7 +41,7 @@ local function waves(consistSize, contextCount, secondaryMotion, changingTrack)
 		local position = (index - 1) % consistSize
 		local context = (index - 1) % contextCount + 1
 		local motion = contexts[context]
-		local state = fixture(motion, "DEFAULT", consist, index + VEHICLES, position)
+		local state = waveState(motion, "DEFAULT", consist, index + VEHICLES, position)
 		state.model.motion.secondaryMotionEnabled = secondaryMotion
 		state.sample.sharedAxisReversed = index % 2 == 0
 		state.lag = motionConfig.carriageLag and position * 20 or 0
@@ -71,16 +84,14 @@ local function waves(consistSize, contextCount, secondaryMotion, changingTrack)
 	end
 	-- Warm coefficient and geometry caches outside the timing window.
 	evaluate(true, 3)
-	local references, candidates = {}, {}
-	for repeatIndex = 1, REPEATS do
+	local reference, candidate = compare(function()
 		local reference, expectedRoll, expectedHeave, expectedPitch = evaluate(false, frames)
 		local candidate, actualRoll, actualHeave, actualPitch = evaluate(true, frames)
 		assert(math.abs(actualRoll - expectedRoll) < 0.01, "Wave benchmark roll poses disagree")
 		assert(math.abs(actualHeave - expectedHeave) < 0.01, "Wave benchmark heave poses disagree")
 		assert(math.abs(actualPitch - expectedPitch) < 0.01, "Wave benchmark pitch poses disagree")
-		references[repeatIndex], candidates[repeatIndex] = reference, candidate
-	end
-	local reference, candidate = median(references), median(candidates)
+		return reference, candidate
+	end)
 	print(
 		string.format(
 			"waves axes=%s spectrum=%s cars/consist=%d contexts=%d reference=%.6fs candidate=%.6fs ratio=%.3f",
@@ -96,10 +107,8 @@ local function waves(consistSize, contextCount, secondaryMotion, changingTrack)
 end
 
 local function stationary()
-	local harness = dofile("tests/support/harness.lua").new()
-	harness.require("apasz_swaying_waying::/swaying_waying/motion_config.lua").carriageLag = motionConfig.carriageLag
+	local harness = newContext()
 	local response = harness.require("apasz_swaying_waying::/swaying_waying/motion_response.lua")
-	local constants = harness.require("apasz_swaying_waying::/swaying_waying/constants.lua")
 	local track = harness.require("apasz_swaying_waying::/swaying_waying/track_response.lua")
 	track.response = function()
 		return 1, 0.65
@@ -112,19 +121,7 @@ local function stationary()
 	harness.overrides["::/scripts/transformator_util.tl"] = {}
 	local controller = harness.require("apasz_swaying_waying::/swaying_waying/vehicle/transformator.script.lua")
 	local settings = harness.require("apasz_swaying_waying::/swaying_waying/settings.lua")
-	local source = {
-		schema = constants.RUNTIME_SCHEMA,
-		revision = 1,
-		modelFile = "tests::/stationary_benchmark.mdl",
-		originalTransformator = "::/vehicle/train/shared/default_train.trf",
-		carrier = "RAIL",
-		profile = "DEFAULT",
-		axisReversed = false,
-		vehicleFactor = 1,
-		wheelbase = 10,
-		sections = {},
-		settings = settings.resolve({ intensity = 1 }),
-	}
+	local source = fixture.model(harness, "tests::/stationary_benchmark.mdl", settings.resolve({ intensity = 1 }))
 	local params = {
 		entityId = 100,
 		vehicleStaticInfo = { carriageEntity = 1, purchaseTime = 100 },
@@ -154,12 +151,10 @@ local function stationary()
 		return os.clock() - started
 	end
 	evaluate(true)
-	local references, candidates = {}, {}
-	for repeatIndex = 1, REPEATS do
-		references[repeatIndex], candidates[repeatIndex] = evaluate(false), evaluate(true)
-	end
+	local reference, candidate = compare(function()
+		return evaluate(false), evaluate(true)
+	end)
 	response.neutral = isNeutral
-	local reference, candidate = median(references), median(candidates)
 	print(string.format("stationary full=%.6fs shortcut=%.6fs ratio=%.3f", reference, candidate, candidate / reference))
 end
 

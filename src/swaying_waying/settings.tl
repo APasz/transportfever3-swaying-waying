@@ -1,4 +1,5 @@
 local constants = ug_require("apasz_swaying_waying::/swaying_waying/constants.lua") as SwayingWaying.Constants
+local memory = ug_require("apasz_swaying_waying::/swaying_waying/memory_policy.lua") as SwayingWaying.MemoryPolicy
 local type ModParams = SwayingWaying.ModParams
 local type AllModParams = SwayingWaying.AllModParams
 
@@ -13,7 +14,7 @@ local sampling: {number} = { 0, 1, 3, constants.DEFAULT_SAMPLE_DISTANCE, 10, 15 
 local samplingLabels: {string} = { "Frame", "1 m", "3 m", "5 m", "10 m", "15 m" }
 local swayModes: {SwayingWaying.SwayMode} = { "Off", "On", "Speedless Sway" }
 local cameraModes: {SwayingWaying.CameraMode} = { "Disabled", "Stable", "Sway", "Both" }
-local memoryModes: {SwayingWaying.MemoryUsage} = { "Low", "Standard", "High" }
+local memoryModes = memory.modes
 
 local function choiceValues(labels: {string}): {number}
     local result: {number} = {}
@@ -56,6 +57,14 @@ local function effectiveCameraMode(mode: SwayingWaying.CameraMode, swayEnabled: 
     return mode
 end
 
+local function balanceSlider(id: SwayingWaying.SettingId, key: string, name: string,
+    tooltip: string): SwayingWaying.SettingDefinition
+    return {
+        id = id, key = key, name = name, tooltip = tooltip,
+        uiType = "Slider", defaultIndex = 5, values = balance, labels = balanceLabels,
+    }
+end
+
 local definitions: {SwayingWaying.SettingDefinition} = {
     {
         id = "enabled", key = constants.ENABLED_PARAM_KEY,
@@ -84,42 +93,14 @@ local definitions: {SwayingWaying.SettingDefinition} = {
         values = intensity,
         labels = { "0.25x", "0.5x", "0.75x", "1x", "1.25x", "1.5x", "1.75x", "2x" },
     },
-    {
-        id = "rollBalance", key = constants.ROLL_BALANCE_PARAM_KEY,
-        name = "Roll balance",
-        tooltip = "Adjusts side-to-side rocking relative to the overall sway intensity. Curve lean is controlled separately.",
-        uiType = "Slider",
-        defaultIndex = 5,
-        values = balance,
-        labels = balanceLabels,
-    },
-    {
-        id = "pitchBalance", key = constants.PITCH_BALANCE_PARAM_KEY,
-        name = "Pitch balance",
-        tooltip = "Adjusts longitudinal rocking relative to the overall sway intensity.",
-        uiType = "Slider",
-        defaultIndex = 5,
-        values = balance,
-        labels = balanceLabels,
-    },
-    {
-        id = "heaveBalance", key = constants.HEAVE_BALANCE_PARAM_KEY,
-        name = "Heave balance",
-        tooltip = "Adjusts vertical suspension movement relative to the overall sway intensity.",
-        uiType = "Slider",
-        defaultIndex = 5,
-        values = balance,
-        labels = balanceLabels,
-    },
-    {
-        id = "curveLeanIntensity", key = constants.CURVE_LEAN_INTENSITY_PARAM_KEY,
-        name = "Curve lean intensity",
-        tooltip = "Sets outward curve lean independently of sway intensity. Off disables it.",
-        uiType = "Slider",
-        defaultIndex = 5,
-        values = balance,
-        labels = balanceLabels,
-    },
+    balanceSlider("rollBalance", constants.ROLL_BALANCE_PARAM_KEY, "Roll balance",
+        "Adjusts side-to-side rocking relative to the overall sway intensity. Curve lean is controlled separately."),
+    balanceSlider("pitchBalance", constants.PITCH_BALANCE_PARAM_KEY, "Pitch balance",
+        "Adjusts longitudinal rocking relative to the overall sway intensity."),
+    balanceSlider("heaveBalance", constants.HEAVE_BALANCE_PARAM_KEY, "Heave balance",
+        "Adjusts vertical suspension movement relative to the overall sway intensity."),
+    balanceSlider("curveLeanIntensity", constants.CURVE_LEAN_INTENSITY_PARAM_KEY, "Curve lean intensity",
+        "Sets outward curve lean independently of sway intensity. Off disables it."),
     {
         id = "curveBalance", key = constants.CURVE_BALANCE_PARAM_KEY,
         name = "Straight / Curve sway",
@@ -181,7 +162,7 @@ local definitions: {SwayingWaying.SettingDefinition} = {
         id = "memoryUsage", key = constants.MEMORY_USAGE_PARAM_KEY,
         name = "Memory usage",
         tooltip = "Low retains fewer carriage histories and calculation caches. High retains more history for large fleets. Standard suits most saves. Reload to apply.",
-        uiType = "ComboBox", defaultIndex = 2,
+        uiType = "ComboBox", defaultIndex = memory.defaultIndex,
         values = choiceValues(memoryModes as {string}), labels = memoryModes as {string},
     },
 }
@@ -215,11 +196,7 @@ local function swayMode(params: ModParams | nil): SwayingWaying.SwayMode
 end
 
 local function resolveSettings(config: SwayingWaying.Config): SwayingWaying.Config
-    local memoryUsage = config.memoryUsage
-    if memoryUsage == nil then
-        memoryUsage = "Standard"
-    end
-    assert(memoryUsage == "Low" or memoryUsage == "Standard" or memoryUsage == "High", "Invalid memory usage preset")
+    local memoryUsage = memory.resolve(config.memoryUsage)
     local speedDependent = config.speedDependent
     if speedDependent == nil then
         speedDependent = swayMode(nil) ~= "Speedless Sway"

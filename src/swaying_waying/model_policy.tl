@@ -4,6 +4,7 @@ local nodes = ug_require("apasz_swaying_waying::/swaying_waying/model_nodes.lua"
 local vehicleResponse = ug_require("apasz_swaying_waying::/swaying_waying/vehicle_response.lua") as SwayingWaying.VehicleResponse
 local compatibility = ug_require("apasz_swaying_waying::/swaying_waying/model_compatibility.lua") as SwayingWaying.ModelCompatibility
 local validation = ug_require("apasz_swaying_waying::/swaying_waying/values.lua") as SwayingWaying.Values
+local references = ug_require("apasz_swaying_waying::/swaying_waying/model_references.lua") as SwayingWaying.ModelReferences
 local dynamicTable = validation.asTable
 local dynamicArray = validation.asArray
 local validLodDistance = validation.nonnegative
@@ -18,20 +19,14 @@ local type AuthorOptions = SwayingWaying.ModelOptions
 local type VehicleMotionSettings = SwayingWaying.VehicleMotionSettings
 
 local DEFAULT_PIVOT_HEIGHT = 0.85
-
 local MIN_PIVOT_HEIGHT = 0.45
-
 local MAX_PIVOT_HEIGHT = 1.25
-
 local PIVOT_HEIGHT_RATIO = 0.2
-
+local WHEELBASE_LENGTH_RATIO = 0.65
 
 local MIN_SWAY_CUTOFF_DISTANCE = 350.0
-
 local SWAY_CUTOFF_DISTANCE = 500.0
-
 local FALLBACK_ACTIVE_LOD_COUNT = 2
-
 local MAX_NODE_DEPTH = constants.MAX_MODEL_NODE_DEPTH
 
 local record VehicleTags
@@ -83,42 +78,11 @@ local function containsPassenger(values: any): boolean
     return false
 end
 
-local function carriesPassengers(transportVehicle: DynamicTable): boolean
-    local compartments = dynamicArray(transportVehicle.compartments)
-        or dynamicArray(transportVehicle.compartmentsList)
-    if compartments == nil then
-        return false
-    end
-    for _, compartmentValue in ipairs(compartments as {any}) do
-        local compartment = dynamicTable(compartmentValue)
-        local loadConfigs = compartment ~= nil
-            and dynamicArray((compartment as DynamicTable).loadConfigs)
-            or nil
-        if loadConfigs ~= nil then
-            for _, loadConfigValue in ipairs(loadConfigs as {any}) do
-                local loadConfig = dynamicTable(loadConfigValue)
-                local cargoEntry = loadConfig ~= nil
-                    and dynamicTable((loadConfig as DynamicTable).cargoEntry)
-                    or nil
-                local cargoTypeSet = cargoEntry ~= nil
-                    and dynamicTable((cargoEntry as DynamicTable).cargoTypeSet)
-                    or nil
-                if cargoTypeSet ~= nil
-                    and (
-                        containsPassenger(
-                            (cargoTypeSet as DynamicTable).cargoClassesIncluded
-                        )
-                        or containsPassenger(
-                            (cargoTypeSet as DynamicTable).cargoTypesIncluded
-                        )
-                    )
-                then
-                    return true
-                end
-            end
-        end
-    end
-    return false
+local function passengerLoad(cargo: DynamicTable): boolean
+    local types = dynamicTable(cargo.cargoTypeSet)
+    if types == nil then return false end
+    local included = types as DynamicTable
+    return containsPassenger(included.cargoClassesIncluded) or containsPassenger(included.cargoTypesIncluded)
 end
 
 local function vehicleTags(transportVehicle: DynamicTable): VehicleTags
@@ -221,7 +185,7 @@ local function vehicleMotionSettings(
     if vehicleVariation > 0.0 then
         automaticFactor = vehicleResponse.comfortFactor(
             presentTransportVehicle.comfortFactor,
-            carriesPassengers(presentTransportVehicle)
+            references.visitCargo(presentTransportVehicle, passengerLoad)
         )
         if vehicleVariation ~= 1.0 then
             automaticFactor = vehicleResponse.scaleFromNeutral(
@@ -368,10 +332,12 @@ end
 
 local function transformatorName(config: DynamicTable | nil): string | nil
     if config == nil then return nil end
-    local transformator = dynamicTable((config as DynamicTable).transformator)
+    local transformator = validation.optionalTable(config as DynamicTable, "transformator")
     if transformator == nil then return nil end
     local name = (transformator as DynamicTable).name
-    return type(name) == "string" and name as string or nil
+    assert(name == nil or type(name) == "string", "Expected a string for transformator.name")
+    if name == "" then return nil end
+    return name as string | nil
 end
 
 local function hasAuthoredSwayAnimations(
@@ -379,7 +345,7 @@ local function hasAuthoredSwayAnimations(
     transformatorConfig: DynamicTable | nil
 ): boolean
     local name = transformatorName(transformatorConfig)
-    if name == nil or name == "" or compatibility.isDirect(name) then return false end
+    if name == nil or compatibility.isDirect(name) then return false end
     local lodsCandidate = dynamicArray(model.lods)
     if lodsCandidate == nil then
         return false
@@ -390,10 +356,7 @@ local function hasAuthoredSwayAnimations(
         return false
     end
     for lodIndex = 1, activeCount do
-        local lod = dynamicTable(lods[lodIndex])
-        local root = lod ~= nil
-            and nodes.get((lod as DynamicTable).node)
-            or nil
+        local root = nodes.lodRoot(lods[lodIndex])
         if root == nil or not hasAuthoredMotion(root, {}, 0) then
             return false
         end
@@ -403,10 +366,7 @@ end
 
 local function modelAxisSignFor(lods: {any}): number
     for _, lodValue in ipairs(lods) do
-        local lod = dynamicTable(lodValue)
-        local root = lod ~= nil
-            and nodes.get((lod as DynamicTable).node)
-            or nil
+        local root = nodes.lodRoot(lodValue)
         if root ~= nil then
             return nodes.transform(root)[1] < 0 and -1.0 or 1.0
         end
@@ -423,60 +383,32 @@ local function boundsFrom(value: any): {any} | nil, {any} | nil
     return dynamicArray(bounds.bbMin), dynamicArray(bounds.bbMax)
 end
 
-local function pivotHeight(model: DynamicTable): number
-    local minimum: {any} | nil = nil
-    local maximum: {any} | nil = nil
-    local metadataCandidate = dynamicTable(model.metadata)
-    if metadataCandidate ~= nil then
-        local extent = (metadataCandidate as DynamicTable).extent
-        minimum, maximum = boundsFrom(extent)
-    end
-    if minimum == nil or maximum == nil then
-        minimum, maximum = boundsFrom(model.boundingInfo)
-    end
-    if minimum == nil or maximum == nil then
-        return DEFAULT_PIVOT_HEIGHT
-    end
-    local minZ = tonumber((minimum as {any})[3])
-    local maxZ = tonumber((maximum as {any})[3])
-    if minZ == nil or maxZ == nil or maxZ <= minZ then
-        return DEFAULT_PIVOT_HEIGHT
-    end
-    return math.max(
-        MIN_PIVOT_HEIGHT,
-        math.min(
-            MAX_PIVOT_HEIGHT,
-            minZ + (maxZ - minZ) * PIVOT_HEIGHT_RATIO
-        )
-    )
-end
-
-local function longitudinalLength(model: DynamicTable): number | nil
-    local minimum: {any} | nil = nil
-    local maximum: {any} | nil = nil
+local function modelBounds(model: DynamicTable): {any} | nil, {any} | nil
     local metadata = dynamicTable(model.metadata)
     if metadata ~= nil then
-        minimum, maximum = boundsFrom((metadata as DynamicTable).extent)
+        local minimum, maximum = boundsFrom((metadata as DynamicTable).extent)
+        if minimum ~= nil and maximum ~= nil then return minimum, maximum end
     end
-    if minimum == nil or maximum == nil then
-        minimum, maximum = boundsFrom(model.boundingInfo)
+    return boundsFrom(model.boundingInfo)
+end
+
+local function axisExtent(model: DynamicTable, axis: integer): number | nil, number | nil
+    local minimum, maximum = modelBounds(model)
+    if minimum == nil or maximum == nil then return nil, nil end
+    local first = tonumber((minimum as {any})[axis])
+    local last = tonumber((maximum as {any})[axis])
+    if not validation.finite(first) or not validation.finite(last) or last <= first then
+        return nil, nil
     end
-    if minimum == nil or maximum == nil then
-        return nil
-    end
-    local minX = tonumber((minimum as {any})[1])
-    local maxX = tonumber((maximum as {any})[1])
-    if minX == nil
-        or maxX == nil
-        or minX ~= minX
-        or maxX ~= maxX
-        or minX <= -math.huge
-        or maxX >= math.huge
-        or maxX <= minX
-    then
-        return nil
-    end
-    return maxX - minX
+    local span = last - first
+    if not validation.finite(span) then return nil, nil end
+    return first, span
+end
+
+local function pivotHeight(model: DynamicTable): number
+    local base, height = axisExtent(model, 3)
+    if base == nil or height == nil then return DEFAULT_PIVOT_HEIGHT end
+    return validation.clamp(base + height * PIVOT_HEIGHT_RATIO, MIN_PIVOT_HEIGHT, MAX_PIVOT_HEIGHT)
 end
 
 local function railVehicleConfig(metadata: DynamicTable): DynamicTable | nil
@@ -494,7 +426,7 @@ local function vehiclePlacementData(bindings: {SwayingWaying.ModelReference}): P
             local group = binding.target
             result.groups[group] = true
             local position = binding.owner.position
-            if type(position) == "number" and (position as number) > -math.huge and (position as number) < math.huge then
+            if validation.finite(position) then
                 local extent = result.extents[group]
                 if extent == nil then
                     result.extents[group] = { minimum = position as number, maximum = position as number, count = 1 }
@@ -516,7 +448,7 @@ local function extentWheelbase(extent: PlacementExtent | nil): number | nil
     end
     local present = extent as PlacementExtent
     local span = present.maximum - present.minimum
-    if present.count < 2 or span < constants.MIN_WHEELBASE then
+    if present.count < 2 or not validation.finite(span) or span < constants.MIN_WHEELBASE then
         return nil
     end
     return math.min(span, constants.MAX_WHEELBASE)
@@ -545,14 +477,11 @@ local function inferredWheelbase(
         end
     end
 
-    local length = longitudinalLength(model)
+    local _, length = axisExtent(model, 1)
     if length == nil then
         return constants.DEFAULT_WHEELBASE
     end
-    return math.max(
-        constants.MIN_WHEELBASE,
-        math.min(constants.MAX_WHEELBASE, length * 0.65)
-    )
+    return validation.clamp(length * WHEELBASE_LENGTH_RATIO, constants.MIN_WHEELBASE, constants.MAX_WHEELBASE)
 end
 
 local function axleNames(metadata: DynamicTable, fileName: string): StringSet

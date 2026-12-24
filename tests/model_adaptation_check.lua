@@ -727,6 +727,17 @@ do
 	assertEqual(#warnings, unsafeJacobsWarnings + 1, "ambiguous articulated rigs are logged once")
 end
 
+local function endGroup(name)
+	return {
+		name = name .. "_grp",
+		transf = identity(),
+		children = {
+			{ name = name .. "_body", mesh = name .. ".msh", transf = identity() },
+			{ name = name .. "_axle", mesh = "wheel.msh", transf = identity() },
+		},
+	}
+end
+
 do
 	local function talentLod()
 		return {
@@ -734,14 +745,7 @@ do
 				name = "RootNode",
 				transf = identity(),
 				children = {
-					{
-						name = "front_grp",
-						transf = identity(),
-						children = {
-							{ name = "front_body", mesh = "front.msh", transf = identity() },
-							{ name = "front_axle", mesh = "wheel.msh", transf = identity() },
-						},
-					},
+					endGroup("front"),
 					{
 						name = "middle_grp",
 						transf = identity(),
@@ -749,14 +753,7 @@ do
 							{ name = "middle_body", mesh = "middle.msh", transf = identity() },
 						},
 					},
-					{
-						name = "back_grp",
-						transf = identity(),
-						children = {
-							{ name = "back_body", mesh = "back.msh", transf = identity() },
-							{ name = "back_axle", mesh = "wheel.msh", transf = identity() },
-						},
-					},
+					endGroup("back"),
 					{
 						name = "connector_skin",
 						skin = "connectors.msh",
@@ -1079,22 +1076,8 @@ do
 				name = "RootNode",
 				transf = identity(),
 				children = {
-					{
-						name = "front_grp",
-						transf = identity(),
-						children = {
-							{ name = "front_body", mesh = "front.msh", transf = identity() },
-							{ name = "front_axle", mesh = "wheel.msh", transf = identity() },
-						},
-					},
-					{
-						name = "back_grp",
-						transf = identity(),
-						children = {
-							{ name = "back_body", mesh = "back.msh", transf = identity() },
-							{ name = "back_axle", mesh = "wheel.msh", transf = identity() },
-						},
-					},
+					endGroup("front"),
+					endGroup("back"),
 				},
 			},
 		}
@@ -2121,20 +2104,25 @@ moduleOverrides["devers_1::/vehicle/train/devers/devers_core.lua"] = {
 		return "refreshed:" .. nodeCount
 	end,
 }
-local cantFirstModel = railModel(realTrackCantTransformator)
-cantFirstModel.lods[1].node.mesh = nil
-cantFirstModel.lods[1].node.materials = nil
-cantFirstModel.lods[1].node.children = {
-	{
-		name = "devers_roulis",
-		transf = identity(),
-		animations = { devers_roll = {} },
-		children = {
-			{ name = "cant_body", mesh = "body.msh", transf = identity() },
-			{ name = "cant_axle", mesh = "wheel.msh", transf = identity() },
+local function cantModel()
+	local model = railModel(realTrackCantTransformator)
+	model.lods[1].node.mesh = nil
+	model.lods[1].node.materials = nil
+	model.lods[1].node.children = {
+		{
+			name = "devers_roulis",
+			transf = identity(),
+			animations = { devers_roll = {} },
+			children = {
+				{ name = "cant_body", mesh = "body.msh", transf = identity() },
+				{ name = "cant_axle", mesh = "wheel.msh", transf = identity() },
+			},
 		},
-	},
-}
+	}
+	return model
+end
+
+local cantFirstModel = cantModel()
 cantFirstModel.metadata.railVehicle.config = {
 	axles = { "cant_axle" },
 	fakeBogies = {
@@ -2170,20 +2158,7 @@ assertEqual(
 	"reverse-order wrapper retains the Real Track Cant transformator"
 )
 
-local cantFirstRootLabelModel = railModel(realTrackCantTransformator)
-cantFirstRootLabelModel.lods[1].node.mesh = nil
-cantFirstRootLabelModel.lods[1].node.materials = nil
-cantFirstRootLabelModel.lods[1].node.children = {
-	{
-		name = "devers_roulis",
-		transf = identity(),
-		animations = { devers_roll = {} },
-		children = {
-			{ name = "cant_body", mesh = "body.msh", transf = identity() },
-			{ name = "cant_axle", mesh = "wheel.msh", transf = identity() },
-		},
-	},
-}
+local cantFirstRootLabelModel = cantModel()
 cantFirstRootLabelModel.lods[2] = {
 	node = { name = "RootNode", transf = identity() },
 }

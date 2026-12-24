@@ -16,6 +16,7 @@ local logger = ug_require("apasz_swaying_waying::/swaying_waying/logger.lua")
 local resources = {}
 local origins = {}
 local failed = {}
+
 local CALLBACK_FIELDS = {
 	"updateScript",
 	"updateParticleSystemScript",
@@ -136,7 +137,7 @@ local function callbackFrom(config, fieldName, transformatorFile)
 		return nil, {}, false
 	end
 	local presentConfig = callbackConfig
-	local capture = type(presentConfig.params) == "table" and presentConfig.params or {}
+	local capture = dynamicTable(presentConfig.params) or {}
 	local reference = presentConfig.fileName
 	local callback = type(reference) == "string" and scriptFunction(reference, transformatorFile) or nil
 	if type(callback) ~= "function" then
@@ -144,10 +145,33 @@ local function callbackFrom(config, fieldName, transformatorFile)
 			"missing-transformator-callback:" .. transformatorFile .. ":" .. fieldName,
 			"Could not load " .. fieldName .. " from original transformator " .. transformatorFile
 		)
-
 		return nil, capture, false
 	end
 	return callback, capture, true
+end
+
+local function resolveCallbacks(config, fileName)
+	local update, capture, updateValid = callbackFrom(config, "updateScript", fileName)
+	if not updateValid then
+		return nil
+	end
+	local particles, particlesCapture, particlesValid = callbackFrom(config, "updateParticleSystemScript", fileName)
+	local discover, discoverCapture, discoveryValid = callbackFrom(config, "getEmittableModelsScript", fileName)
+	local emit, emitCapture, emissionValid = callbackFrom(config, "computeEmittedModelsScript", fileName)
+	if not (particlesValid and discoveryValid and emissionValid) then
+		return nil
+	end
+
+	return {
+		update = update,
+		capture = capture,
+		particles = particles,
+		particlesCapture = particlesCapture,
+		getEmittableModels = discover,
+		getEmittableModelsCapture = discoverCapture,
+		computeEmittedModels = emit,
+		computeEmittedModelsCapture = emitCapture,
+	}
 end
 
 local function get(name, modelFile, carrier)
@@ -161,35 +185,12 @@ local function get(name, modelFile, carrier)
 		return nil
 	end
 	for _, transformatorFile in ipairs(paths.trfCandidates(name, modelFile)) do
-		local config = dynamicTable(transformatorConfig(loadResource(transformatorFile)))
+		local config = transformatorConfig(loadResource(transformatorFile))
 		if config ~= nil then
-			local presentConfig = config
-			local update, updateCapture, updateValid = callbackFrom(presentConfig, "updateScript", transformatorFile)
-
-			if updateValid then
-				local particleUpdate, particleCapture, particlesValid =
-					callbackFrom(presentConfig, "updateParticleSystemScript", transformatorFile)
-
-				local getEmittableModels, getEmittableModelsCapture, discoveryValid =
-					callbackFrom(presentConfig, "getEmittableModelsScript", transformatorFile)
-
-				local computeEmittedModels, computeEmittedModelsCapture, emissionValid =
-					callbackFrom(presentConfig, "computeEmittedModelsScript", transformatorFile)
-
-				local origin = {
-					update = type(update) == "function" and update or nil,
-					capture = updateCapture,
-					particles = type(particleUpdate) == "function" and particleUpdate or nil,
-					particlesCapture = particleCapture,
-					getEmittableModels = type(getEmittableModels) == "function" and getEmittableModels or nil,
-					getEmittableModelsCapture = getEmittableModelsCapture,
-					computeEmittedModels = type(computeEmittedModels) == "function" and computeEmittedModels or nil,
-					computeEmittedModelsCapture = computeEmittedModelsCapture,
-				}
-				if particlesValid and discoveryValid and emissionValid then
-					origins[key] = origin
-					return origin
-				end
+			local origin = resolveCallbacks(config, transformatorFile)
+			if origin ~= nil then
+				origins[key] = origin
+				return origin
 			end
 		end
 	end

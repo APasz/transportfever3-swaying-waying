@@ -27,6 +27,11 @@ local function nodeTable(value)
 	return nil
 end
 
+local function lodRoot(value)
+	local lod = dynamicTable(value)
+	return lod ~= nil and nodeTable((lod).node) or nil
+end
+
 local ROOT_CONTENT_KEYS = {
 	mesh = true,
 	materials = true,
@@ -101,7 +106,7 @@ local function inverseAffineTransform(transform)
 	local d, e, f = transform[2], transform[6], transform[10]
 	local g, h, i = transform[3], transform[7], transform[11]
 	local determinant = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
-	if determinant == 0 or determinant ~= determinant or math.abs(determinant) == math.huge then
+	if determinant == 0 or not validation.finite(determinant) then
 		return nil
 	end
 	local inverse = {
@@ -130,7 +135,7 @@ local function inverseAffineTransform(transform)
 		)
 	end
 	for _, value in ipairs(inverse) do
-		if value ~= value or math.abs(value) == math.huge then
+		if not validation.finite(value) then
 			return nil
 		end
 	end
@@ -141,6 +146,16 @@ local function nameOf(node, fallback)
 	return node.name or fallback
 end
 
+local function worldTransform(node, index)
+	local world = transformOf(node)
+	local parent = index.parents[node]
+	while parent ~= nil do
+		world = multiplyTransforms(transformOf(parent), world)
+		parent = index.parents[parent]
+	end
+	return world
+end
+
 local function sectionFrame(node, index, section, pivotHeight, lod, motionPivot)
 	local label = "swayingWaying.sections["
 		.. section.index
@@ -148,12 +163,7 @@ local function sectionFrame(node, index, section, pivotHeight, lod, motionPivot)
 		.. nameOf(node, section.group)
 		.. "' in LOD "
 		.. lod
-	local world = transformOf(node)
-	local parent = index.parents[node]
-	while parent ~= nil do
-		world = multiplyTransforms(transformOf(parent), world)
-		parent = index.parents[parent]
-	end
+	local world = worldTransform(node, index)
 	local inverse = inverseAffineTransform(world)
 	assert(inverse ~= nil, label .. " has a singular or non-affine coordinate frame")
 	local frame = identityTransform(0.0)
@@ -198,34 +208,50 @@ local function hasNodeContent(node)
 	return false
 end
 
+local function childBranches(children, fixed)
+	local hasFixed, hasFree = false, false
+	for _, child in ipairs(children) do
+		if fixed[child] then
+			hasFixed = true
+		else
+			hasFree = true
+		end
+		if hasFixed and hasFree then
+			break
+		end
+	end
+	return hasFixed, hasFree
+end
+
+local function movedMeshName(node, movedMeshes, names)
+	local nodeName = nameOf(node, "node")
+	if node.name ~= nil and movedMeshes[nodeName] ~= nil then
+		return movedMeshes[nodeName]
+	end
+	local baseName = nodeName .. MOVED_MESH_SUFFIX
+	local meshName = baseName
+	local suffix = 1
+	while names.reserved[meshName] do
+		suffix = suffix + 1
+		meshName = baseName .. "_" .. suffix
+	end
+	names.reserved[meshName] = true
+	if node.name ~= nil then
+		movedMeshes[nodeName] = meshName
+	end
+	return meshName
+end
+
 local function moveNodeContent(node, movedMeshes, names)
 	local moved = nil
+	local source = node
 	for key in pairs(ROOT_CONTENT_KEYS) do
-		if (node)[key] ~= nil then
+		if source[key] ~= nil then
 			if moved == nil then
-				local nodeName = nameOf(node, "node")
-				local meshName = node.name ~= nil and movedMeshes[nodeName] or nil
-				if meshName == nil then
-					local baseName = nodeName .. MOVED_MESH_SUFFIX
-					meshName = baseName
-					local suffix = 1
-					while names.reserved[meshName] do
-						suffix = suffix + 1
-						meshName = baseName .. "_" .. suffix
-					end
-					names.reserved[meshName] = true
-					if node.name ~= nil then
-						movedMeshes[nodeName] = meshName
-					end
-				end
-				moved = {
-					name = meshName,
-					transf = identityTransform(0.0),
-				}
+				moved = { name = movedMeshName(node, movedMeshes, names), transf = identityTransform(0.0) }
 			end
-			local movedTable = moved;
-			(movedTable)[key] = (node)[key];
-			(node)[key] = nil
+			(moved)[key] = source[key]
+			source[key] = nil
 		end
 	end
 	return moved
@@ -275,52 +301,28 @@ local function wrapperNames(nodeName, isRoot, names)
 	end
 end
 
-local function fileAnimation(animationName, fileName)
-	return {
-		[animationName] = {
-			params = { id = fileName },
-			type = "FILE_REF",
-		},
-	}
+local function motionLayer(name, height, child, animation, file)
+	local layer = { name = name, transf = identityTransform(height), children = { child } }
+	if animation ~= nil then
+		local reference = { type = "FILE_REF", params = { id = file } }
+		layer.animations = { [animation] = reference }
+	end
+	return layer
 end
 
 local function wrappedMotionNode(wrapped, content, pivot, animations)
-	if animations ~= nil and (animations).pitch ~= nil and (animations).heave ~= nil then
-		local present = animations
-		return {
-			name = wrapped.swayName,
-			transf = identityTransform(0.0),
-			animations = fileAnimation(present.heave, constants.HEAVE_ANIMATION_FILE),
-
-			children = {
-				{
-					name = wrapped.pitchName,
-					transf = identityTransform(pivot),
-					animations = fileAnimation(present.pitch, constants.PITCH_ANIMATION_FILE),
-
-					children = {
-						{
-							name = wrapped.rollName,
-							transf = identityTransform(0.0),
-							animations = fileAnimation(present.roll, constants.BASE_TILT_ANIMATION),
-
-							children = { content },
-						},
-					},
-				},
-			},
-		}
-	end
-
-	local swayNode = {
-		name = wrapped.swayName,
-		transf = identityTransform(pivot),
-		children = { content },
-	}
+	local roll = nil
 	if animations ~= nil then
-		swayNode.animations = fileAnimation((animations).roll, constants.BASE_TILT_ANIMATION)
+		local names = animations
+		roll = names.roll
+		if names.pitch ~= nil and names.heave ~= nil then
+			local rollNode = motionLayer(wrapped.rollName, 0.0, content, roll, constants.BASE_TILT_ANIMATION)
+			local pitchNode =
+				motionLayer(wrapped.pitchName, pivot, rollNode, names.pitch, constants.PITCH_ANIMATION_FILE)
+			return motionLayer(wrapped.swayName, 0.0, pitchNode, names.heave, constants.HEAVE_ANIMATION_FILE)
+		end
 	end
-	return swayNode
+	return motionLayer(wrapped.swayName, pivot, content, roll, constants.BASE_TILT_ANIMATION)
 end
 
 local function writableChildren(root)
@@ -365,8 +367,7 @@ end
 local function wrapNode(node, context, isRoot, animations, frame, sectionNames)
 	local nodeName = nameOf(node, "node")
 	local wrapped = sectionNames or wrapperNames(nodeName, isRoot, context.model.wrappers)
-	local childrenCandidate = node.children
-	local children = childrenCandidate ~= nil and childrenCandidate or {}
+	local children = node.children or {}
 	for _, child in ipairs(children) do
 		if child.name == wrapped.swayName then
 			return wrapped
@@ -429,12 +430,7 @@ local function wrapPlacementLocator(node, animations, names, frame, sectionNames
 
 	local locatorTransform = transformOf(originalLocator)
 	originalLocator.transf = identityTransform(0.0)
-	local contentTransform
-	if frame ~= nil then
-		contentTransform = (frame).toBody
-	else
-		contentTransform = identityTransform(0.0)
-	end
+	local contentTransform = frame ~= nil and (frame).toBody or identityTransform(0.0)
 
 	local content = {
 		name = wrapped.contentName,
@@ -459,17 +455,15 @@ local function validTransform(value)
 		return false
 	end
 	for index = 1, TRANSFORM_SIZE do
-		local component = (transform)[index]
-		if
-			type(component) ~= "number"
-			or component <= -math.huge
-			or component >= math.huge
-			or component ~= component
-		then
+		if not validation.finite((transform)[index]) then
 			return false
 		end
 	end
 	return true
+end
+
+local function validPose(value)
+	return validTransform(value) and inverseAffineTransform(value) ~= nil
 end
 
 local function validateNode(value, checked, names, depth, order)
@@ -533,9 +527,8 @@ local function validate(model, original)
 	end
 	assert(validation.arraySize(lods) ~= nil, "Model LODs must be a dense array")
 	for _, value in ipairs(lods) do
-		local lod = dynamicTable(value)
-		if lod ~= nil and type((lod).node) == "table" then
-			local root = (lod).node
+		local root = lodRoot(value)
+		if root ~= nil then
 			local names = {}
 			validateNode(root, {}, names, 0, nil)
 			if original ~= nil then
@@ -557,6 +550,7 @@ end
 
 local module = {
 	get = nodeTable,
+	lodRoot = lodRoot,
 	preorder = preorder,
 	validate = validate,
 	identity = identityTransform,
@@ -565,8 +559,11 @@ local module = {
 	multiply = multiplyTransforms,
 	inverse = inverseAffineTransform,
 	validTransform = validTransform,
+	validPose = validPose,
+	worldTransform = worldTransform,
 	name = nameOf,
 	hasContent = hasNodeContent,
+	childBranches = childBranches,
 	ensureAttachmentAnchor = ensureAttachmentAnchor,
 	ensureMotionAnchor = ensureMotionAnchor,
 	ensureRootMotionAnchor = ensureRootMotionAnchor,

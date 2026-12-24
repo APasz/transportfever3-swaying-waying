@@ -46,9 +46,9 @@ local record AuthoredView
     transf: {number}
     pose: {number}
     fov: number
+    kind: SwayingWaying.CameraKind | nil
+    crewSeat: integer | nil
 end
-
-local type CameraDescriptions = {integer: SwayingWaying.CameraDescriptor}
 
 local record FrameIndex
     root: Frame
@@ -126,8 +126,7 @@ local function cameraLods(model: RawTable): {any}
 end
 
 local function cameraRoot(entry: any): ModelNode
-    local lod = values.asTable(entry)
-    local root = lod ~= nil and nodes.get((lod as RawTable).node) or nil
+    local root = nodes.lodRoot(entry)
     assert(root ~= nil, "Camera models need a valid root in every LOD")
     return root as ModelNode
 end
@@ -155,7 +154,7 @@ local function cameraScope(model: RawTable): {RawTable: boolean} | nil
     include(model.lods)
     for _, lod in ipairs(model.lods as {RawTable}) do
         include(lod)
-        branch(lod.node as ModelNode)
+        branch(cameraRoot(lod))
     end
     local metadata = model.metadata as RawTable
     include(metadata)
@@ -195,6 +194,11 @@ local function named(index: FrameIndex, name: string): Frame | nil
     return index.names[name]
 end
 
+local function positionArray(value: any): {any}
+    assert(values.arraySize(value) ~= nil, "Camera positions must be a dense array")
+    return value as {any}
+end
+
 local function cameraPositions(metadata: RawTable): {any}
     if metadata.cameraConfig == nil then
         return {}
@@ -205,13 +209,7 @@ local function cameraPositions(metadata: RawTable): {any}
     if positions == nil then
         return {}
     end
-    local array = values.asArray(positions)
-    assert(array ~= nil and values.arraySize(array as RawTable) ~= nil, "Camera positions must be a dense array")
-    return array as {any}
-end
-
-local function validCameraTransform(value: any): boolean
-    return nodes.validTransform(value) and nodes.inverse(value as {number}) ~= nil
+    return positionArray(positions)
 end
 
 local function cameraEntry(entry: any): RawTable
@@ -219,7 +217,7 @@ local function cameraEntry(entry: any): RawTable
     assert(candidate ~= nil, "Camera positions must be tables")
     local camera = candidate as RawTable
     assert(camera.group == nil or type(camera.group) == "string", "Camera groups must be node names")
-    assert(validCameraTransform(camera.transf), "Camera transforms must be finite, invertible affine matrices")
+    assert(nodes.validPose(camera.transf), "Camera transforms must be finite, invertible affine matrices")
     local fov = camera.fov
     if fov == nil then
         fov = DEFAULT_FOV
@@ -229,19 +227,23 @@ local function cameraEntry(entry: any): RawTable
     return camera
 end
 
+local function cameraPose(frame: Frame, transform: {number}): {number}
+    local pose = nodes.multiply(frame.pose, transform)
+    assert(nodes.validPose(pose), "Camera world transforms must be finite, invertible affine matrices")
+    return pose
+end
+
 local function validate(model: RawTable, positions: any)
-    local entries = values.asArray(positions)
-    assert(entries ~= nil and values.arraySize(entries as RawTable) ~= nil, "Camera positions must be a dense array")
+    local entries = positionArray(positions)
     nodes.validate(model)
     local indices = modelIndices(model, nil)
-    for _, entry in ipairs(entries as {any}) do
+    for _, entry in ipairs(entries) do
         local camera = cameraEntry(entry)
         local group = camera.group as string or ""
         for _, index in ipairs(indices) do
             local frame = named(index, group)
             assert(frame ~= nil, "Camera anchor must occur exactly once in every LOD: " .. group)
-            assert(validCameraTransform(nodes.multiply((frame as Frame).pose, camera.transf as {number})),
-                "Camera world transforms must be finite, invertible affine matrices")
+            cameraPose(frame as Frame, camera.transf as {number})
         end
     end
 end
@@ -250,16 +252,13 @@ local function authoredViews(metadata: RawTable, index: FrameIndex): {AuthoredVi
     local result: {AuthoredView} = {}
     for cameraIndex, entry in ipairs(cameraPositions(metadata)) do
         local position = cameraEntry(entry)
-        local group = position.group
-        local name = group ~= nil and group as string or ""
+        local name = position.group as string or ""
         local frame = named(index, name)
-        local fov = position.fov or DEFAULT_FOV
         if frame ~= nil then
-            local pose = nodes.multiply((frame as Frame).pose, position.transf as {number})
-            assert(validCameraTransform(pose), "Camera world transforms must be finite, invertible affine matrices")
+            local pose = cameraPose(frame as Frame, position.transf as {number})
             result[#result + 1] = {
                 index = cameraIndex,
-                group = name, transf = position.transf as {number}, fov = fov as number,
+                group = name, transf = position.transf as {number}, fov = position.fov as number or DEFAULT_FOV,
                 pose = pose,
             }
         end
@@ -406,13 +405,13 @@ local function seatView(index: FrameIndex, seat: RawTable, authored: {AuthoredVi
     placement: SwayingWaying.PlacementData): CameraView | nil
     local group = seat.group
     local frame = (group == nil or type(group) == "string") and named(index, group as string or "") or nil
-    if frame == nil or not validCameraTransform(seat.transf) then
+    if frame == nil or not nodes.validPose(seat.transf) then
         return nil
     end
     local standing = seat.animation == "idle" or seat.animation == "walk"
     local eye = nodes.identity(standing and STANDING_EYE_HEIGHT or SEATED_EYE_HEIGHT)
     local pose = nodes.multiply((frame as Frame).pose, nodes.multiply(seat.transf as {number}, eye))
-    if not validCameraTransform(pose) then
+    if not nodes.validPose(pose) then
         return nil
     end
     local preferred = nearbyAuthored(pose, authored)
@@ -588,35 +587,27 @@ local function capture(fileName: string, model: RawTable, mode: SwayingWaying.Ca
     return plan
 end
 
-local function fixedFrame(index: FrameIndex, name: string): Frame | nil
-    local frame: Frame | nil = (named(index, name) or index.root) as Frame
+local function safeAncestor(frame: Frame | nil, moving: boolean): Frame | nil
     while frame ~= nil do
-        local present = frame as Frame
-        if not present.moving and present.cameraSafe then
-            return present
+        local current = frame as Frame
+        if current.moving == moving and current.cameraSafe then
+            return current
         end
-        frame = present.parent
+        frame = current.parent
     end
     return nil
 end
 
-local function safeMovingAncestor(frame: Frame | nil): Frame | nil
-    while frame ~= nil and (frame as Frame).moving do
-        local present = frame as Frame
-        if present.cameraSafe then
-            return present
-        end
-        frame = present.parent
-    end
-    return nil
+local function fixedFrame(index: FrameIndex, name: string): Frame | nil
+    return safeAncestor((named(index, name) or index.root) as Frame, false)
 end
 
 local function movingFrame(index: FrameIndex, view: CameraView, attachments: {string: string}): Frame | nil
-    local source = safeMovingAncestor(named(index, attachments[view.sourceGroup] or view.sourceGroup))
+    local source = safeAncestor(named(index, attachments[view.sourceGroup] or view.sourceGroup), true)
     if source ~= nil then
         return source
     end
-    local section = safeMovingAncestor(named(index, attachments[view.stableGroup] or view.stableGroup))
+    local section = safeAncestor(named(index, attachments[view.stableGroup] or view.stableGroup), true)
     if section ~= nil then
         return section
     end
@@ -630,7 +621,7 @@ local function movingFrame(index: FrameIndex, view: CameraView, attachments: {st
             only = frame
         end
     end
-    return safeMovingAncestor(only)
+    return safeAncestor(only, true)
 end
 
 local function reusable(camera: AuthoredView, view: CameraView, indices: {FrameIndex}, parents: {Frame}): boolean
@@ -653,6 +644,55 @@ local function reusable(camera: AuthoredView, view: CameraView, indices: {FrameI
     return true
 end
 
+local function cameraParents(fileName: string, view: CameraView, moving: boolean,
+    indices: {FrameIndex}, attachments: {string: string}): {Frame} | nil
+    local parents: {Frame} = {}
+    for lodIndex, index in ipairs(indices) do
+        local parent: Frame | nil = nil
+        if moving then
+            parent = movingFrame(index, view, attachments)
+        end
+        -- Only distant LODs may fall back to a fixed anchor for a moving camera.
+        if not moving or (parent == nil and lodIndex > 1) then
+            parent = fixedFrame(index, view.stableGroup)
+        end
+        if parent == nil then
+            if lodIndex == 1 then
+                logger.warnOnce("camera-anchor:" .. fileName .. ":" .. tostring(moving),
+                    "No safe " .. (moving and "moving" or "stable") .. " camera anchor outside authored animations on " .. fileName)
+            else
+                logger.warnOnce("camera-lod:" .. fileName, "No safe camera anchor in every LOD on " .. fileName)
+            end
+            return nil
+        end
+        parents[lodIndex] = parent as Frame
+    end
+    return parents
+end
+
+local function insertAnchors(name: string, view: CameraView, indices: {FrameIndex}, parents: {Frame})
+    -- Distinct LOD parents can share the same child list. Append only once.
+    local inserted: {{ModelNode}: ModelNode} = {}
+    for lodIndex, parent in ipairs(parents) do
+        local transform = nodes.multiply(frameInverse(parent), view.pose)
+        local children = (parent.node.children or {}) as {ModelNode}
+        local anchor = inserted[children]
+        if anchor ~= nil then
+            assert(samePose(nodes.transform(anchor), transform),
+                "Shared LOD camera anchor has conflicting coordinate frames")
+        else
+            anchor = { name = name, transf = transform }
+            parent.node.children = children
+            children[#children + 1] = anchor
+            inserted[children] = anchor
+        end
+        indices[lodIndex].names[name] = {
+            node = anchor as ModelNode, parent = parent, pose = view.pose, moving = parent.moving,
+            cameraSafe = parent.cameraSafe, dynamicNode = parent.dynamicNode,
+        }
+    end
+end
+
 local function apply(fileName: string, model: RawTable, plan: SwayingWaying.CameraPlan,
     attachments: {string: string}, wrappers: SwayingWaying.WrapperRegistry | nil): SwayingWaying.CameraAdditions, boolean
     local added: SwayingWaying.CameraAdditions = { positions = {}, rests = {} }
@@ -672,23 +712,7 @@ local function apply(fileName: string, model: RawTable, plan: SwayingWaying.Came
     })
     local metadata = model.metadata as RawTable
     local existing = authoredViews(metadata, indices[1])
-    local descriptions: CameraDescriptions | nil = config.hudEnabled and {} or nil
-    if descriptions ~= nil then
-        for _, camera in ipairs(existing) do
-            (descriptions as CameraDescriptions)[camera.index] = { index = camera.index, kind = "Model", pose = camera.pose }
-        end
-    end
     local positionCount = #cameraPositions(metadata)
-    local function describe(camera: AuthoredView, view: CameraView, moving: boolean)
-        if descriptions == nil then
-            return
-        end
-        local description = (descriptions as CameraDescriptions)[camera.index]
-        if description.kind == "Model" then
-            description.kind = moving and "Sway" or "Stable"
-            description.crewSeat = view.crewSeat
-        end
-    end
     local reserved: {string: boolean} = {}
     for _, index in ipairs(indices) do
         for name in pairs(index.names) do
@@ -696,31 +720,15 @@ local function apply(fileName: string, model: RawTable, plan: SwayingWaying.Came
         end
     end
     local function add(view: CameraView, moving: boolean)
-        local target: Frame | nil = nil
-        if moving then
-            target = movingFrame(indices[1], view, attachments)
-        else
-            target = fixedFrame(indices[1], view.stableGroup)
-        end
-        if target == nil then
-            logger.warnOnce("camera-anchor:" .. fileName .. ":" .. tostring(moving),
-                "No safe " .. (moving and "moving" or "stable") .. " camera anchor outside authored animations on " .. fileName)
-            return
-        end
-        local parents: {Frame} = {}
-        for lodIndex, index in ipairs(indices) do
-            local parent = lodIndex == 1 and target as Frame
-                or (moving and movingFrame(index, view, attachments) or nil)
-                or fixedFrame(index, view.stableGroup)
-            if parent == nil then
-                logger.warnOnce("camera-lod:" .. fileName, "No safe camera anchor in every LOD on " .. fileName)
-                return
-            end
-            parents[lodIndex] = parent as Frame
-        end
+        local candidates = cameraParents(fileName, view, moving, indices, attachments)
+        if candidates == nil then return end
+        local parents = candidates as {Frame}
         for _, camera in ipairs(existing) do
             if reusable(camera, view, indices, parents) then
-                describe(camera, view, moving)
+                if camera.kind == nil then
+                    camera.kind = moving and "Sway" or "Stable"
+                    camera.crewSeat = view.crewSeat
+                end
                 return
             end
         end
@@ -731,41 +739,15 @@ local function apply(fileName: string, model: RawTable, plan: SwayingWaying.Came
         end
         local name = base .. "_" .. suffix
         reserved[name] = true
-        local transforms: {{number}} = {}
-        for lodIndex, parent in ipairs(parents) do
-            transforms[lodIndex] = nodes.multiply(frameInverse(parent), view.pose)
-        end
-        -- A camera group must exist even on distant LODs of other consist members.
-        local inserted: {ModelNode: ModelNode} = {}
-        for lodIndex, parent in ipairs(parents) do
-            local anchor = inserted[parent.node]
-            if anchor ~= nil then
-                assert(samePose(nodes.transform(anchor as ModelNode), transforms[lodIndex]),
-                    "Shared LOD camera anchor has conflicting coordinate frames")
-            else
-                anchor = { name = name, transf = transforms[lodIndex] }
-                local children = (parent.node.children or {}) as {ModelNode}
-                parent.node.children = children
-                children[#children + 1] = anchor
-                inserted[parent.node] = anchor
-            end
-            indices[lodIndex].names[name] = {
-                node = anchor as ModelNode, parent = parent, pose = view.pose, moving = parent.moving,
-                cameraSafe = parent.cameraSafe, dynamicNode = parent.dynamicNode,
-            }
-        end
+        insertAnchors(name, view, indices, parents)
         local camera: SwayingWaying.CameraPosition = { group = name, transf = nodes.identity(0), fov = view.fov }
         added.positions[#added.positions + 1] = camera
         added.rests[name] = view.pose
-        local authored: AuthoredView = {
+        existing[#existing + 1] = {
             index = positionCount + #added.positions,
             group = name, transf = camera.transf, pose = view.pose, fov = view.fov,
+            kind = moving and "Sway" or "Stable", crewSeat = view.crewSeat,
         }
-        existing[#existing + 1] = authored
-        if descriptions ~= nil then
-            (descriptions as CameraDescriptions)[authored.index] = { index = authored.index, kind = "Model", pose = view.pose }
-            describe(authored, view, moving)
-        end
     end
     for _, view in ipairs(plan.views) do
         if plan.mode == "Stable" or plan.mode == "Both" then
@@ -784,7 +766,7 @@ local function apply(fileName: string, model: RawTable, plan: SwayingWaying.Came
             positions[#positions + 1] = position
         end
     end
-    if descriptions == nil or positionCount + #added.positions == 0 then
+    if not config.hudEnabled or positionCount + #added.positions == 0 then
         return added, #added.positions > 0
     end
     local custom = values.asTable(metadata.metadata)
@@ -793,7 +775,9 @@ local function apply(fileName: string, model: RawTable, plan: SwayingWaying.Came
         schema = constants.CAMERA_HUD_SCHEMA, count = positionCount + #added.positions, positions = {},
     }
     for _, camera in ipairs(existing) do
-        hud.positions[#hud.positions + 1] = (descriptions as CameraDescriptions)[camera.index]
+        hud.positions[#hud.positions + 1] = {
+            index = camera.index, kind = camera.kind or "Model", pose = camera.pose, crewSeat = camera.crewSeat,
+        }
     end
     local payload = (custom or {}) as RawTable
     local previous = values.asTable(payload[constants.CAMERA_HUD_METADATA_KEY])

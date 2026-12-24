@@ -68,7 +68,7 @@ end
 local function validateLodCache(model: DynamicTable, value: any): {ValveGearLod}, {{ModelNode}}
     local lods = model.lods as {DynamicTable}
     local cached = dynamicArray(value)
-    assert(cached ~= nil and validation.arraySize(cached as DynamicTable) ~= nil,
+    assert(cached ~= nil and validation.arraySize(cached) ~= nil,
         "Invalid PRR valve-gear LOD cache")
     local trees: {{ModelNode}} = {}
     for index, entryValue in ipairs(cached as {any}) do
@@ -185,20 +185,13 @@ local function applySnowPowderCompatibility(fileName: string, model: any)
     end
 end
 
--- Cant retargets root placements to its wrapper without creating a body section.
 
-local REAL_TRACK_CANT_TRANSFORMATORS: StringSet = {
-    ["devers_1::/vehicle/train/devers/devers_train.trf"] = true,
-    ["devers_1::/vehicle/train/devers/devers_tilting.trf"] = true,
-    ["devers_1::/vehicle/train/devers/devers_tram.trf"] = true,
-    ["devers_1::/vehicle/train/devers/devers_any.trf"] = true,
-}
-
-local DIRECT_TRANSFORMATORS: StringSet = {
+local CANT_DIRECT: StringSet = {
     ["devers_1::/vehicle/train/devers/devers_train.trf"] = true,
     ["devers_1::/vehicle/train/devers/devers_tilting.trf"] = true,
     ["devers_1::/vehicle/train/devers/devers_tram.trf"] = true,
 }
+local CANT_GENERIC = "devers_1::/vehicle/train/devers/devers_any.trf"
 
 local function normalizedTransformatorName(name: string): string
     return (name:gsub("^::/", "/"))
@@ -219,8 +212,6 @@ for _, definition in pairs(native) do
     local sharedName = "::shared/" .. assert(definition.name:match("/shared/(.+)$"))
     wrappers[normalized] = definition.wrapper
     wrappers[sharedName] = definition.wrapper
-    DIRECT_TRANSFORMATORS[normalized] = true
-    DIRECT_TRANSFORMATORS[sharedName] = true
 end
 
 local function wrapperFor(name: string): string
@@ -235,10 +226,9 @@ local function usesDirectTransformator(name: any): boolean
     if name == nil then
         return true
     end
-    return type(name) == "string"
-        and DIRECT_TRANSFORMATORS[
-            normalizedTransformatorName(name as string)
-        ] == true
+    if type(name) ~= "string" then return false end
+    local normalized = normalizedTransformatorName(name as string)
+    return wrappers[normalized] ~= nil or CANT_DIRECT[normalized] == true
 end
 
 local function collectRestPoses(
@@ -287,7 +277,7 @@ local function refreshRealTrackCantRest(
     originalTransformator: string,
     params: DynamicTable
 )
-    if not REAL_TRACK_CANT_TRANSFORMATORS[originalTransformator] then
+    if not CANT_DIRECT[originalTransformator] and originalTransformator ~= CANT_GENERIC then
         return
     end
 
@@ -317,10 +307,7 @@ local function refreshRealTrackCantRest(
     local lods = dynamicArray(model.lods)
     if lods ~= nil then
         for lodIndex, lodValue in ipairs(lods as {any}) do
-            local lod = dynamicTable(lodValue)
-            local root = lod ~= nil
-                and nodes.get((lod as DynamicTable).node)
-                or nil
+            local root = nodes.lodRoot(lodValue)
             if root ~= nil then
                 local poses: {integer: {number}} = {}
                 local nodeCount = collectRestPoses(

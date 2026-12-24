@@ -38,8 +38,7 @@ local INDEXED_ATTACHMENTS: {IndexedAttachment} = { SEATS, EMITTERS, CAMERAS }
 
 local function originalNodes(model: RawTable): {ModelNode}, {string: integer}
     local lods = validation.asArray(model.lods)
-    local lod = lods ~= nil and validation.asTable((lods as {any})[1]) or nil
-    local root = lod ~= nil and nodes.get((lod as RawTable).node) or nil
+    local root = lods ~= nil and nodes.lodRoot((lods as {any})[1]) or nil
     assert(root ~= nil, "Indexed attachment needs LOD 0")
     return nodes.preorder(root as ModelNode)
 end
@@ -50,7 +49,7 @@ local function resolveIndexed(model: RawTable)
     local names: {string: integer} | nil
     for _, spec in ipairs(INDEXED_ATTACHMENTS) do
         local entries = spec.entries(model.metadata as RawTable)
-        if spec ~= CAMERAS and entries ~= EMPTY_ENTRIES and validation.arraySize(entries as RawTable) == nil then
+        if spec ~= CAMERAS and entries ~= EMPTY_ENTRIES and validation.arraySize(entries) == nil then
             error("Attachments for " .. spec.field .. " must be a dense array")
         end
         for _, entry in ipairs(entries) do
@@ -89,7 +88,7 @@ end
 
 local function emissionArray(value: any, label: string): RawTable, integer
     local entries = validation.asTable(value)
-    local count = entries ~= nil and validation.arraySize(entries as RawTable) or nil
+    local count = validation.arraySize(entries)
     assert(count ~= nil, "Random model " .. label .. " must be a dense array")
     return entries as RawTable, count as integer
 end
@@ -148,7 +147,7 @@ end
 local function cargoSeatReferences(value: any, bindings: {Binding}, seatCount: integer)
     if value == nil then return end
     local seats = validation.asArray(value)
-    assert(seats ~= nil and validation.arraySize(seats as RawTable) ~= nil, "Cargo seats must be a dense array")
+    assert(seats ~= nil and validation.arraySize(seats) ~= nil, "Cargo seats must be a dense array")
     -- Native cargo lists index seatProvider.seats. Only legacy seat records bind nodes.
     if type((seats as {any})[1]) == "table" then
         arrayReferences(seats, "group", "attachment", bindings)
@@ -187,6 +186,24 @@ local function collectPlacements(metadata: RawTable): {Binding}
     return bindings
 end
 
+-- Stop at the first match when the caller only needs to know whether a cargo is present.
+local function visitCargo(transport: RawTable, visit: function(RawTable): boolean): boolean
+    local compartments = validation.asArray(transport.compartments) or validation.asArray(transport.compartmentsList)
+    if compartments == nil then return false end
+    for _, value in ipairs(compartments as {any}) do
+        local group = validation.asTable(value)
+        local loads = group ~= nil and validation.asArray((group as RawTable).loadConfigs) or nil
+        if loads ~= nil then
+            for _, loadConfig in ipairs(loads as {any}) do
+                local fields = validation.asTable(loadConfig)
+                local cargo = fields ~= nil and validation.asTable((fields as RawTable).cargoEntry) or nil
+                if cargo ~= nil and visit(cargo as RawTable) then return true end
+            end
+        end
+    end
+    return false
+end
+
 local function collect(metadata: RawTable): {Binding}
     local bindings = collectPlacements(metadata)
     emissionReferences(metadata, bindings)
@@ -222,19 +239,10 @@ local function collect(metadata: RawTable): {Binding}
     end
     local transport = validation.asTable(metadata.transportVehicle)
     if transport ~= nil then
-        local fields = transport as RawTable
-        local compartments = validation.asArray(fields.compartments) or validation.asArray(fields.compartmentsList)
-        for _, compartment in ipairs(compartments or {}) do
-            local group = validation.asTable(compartment)
-            local loads = group ~= nil and validation.asArray((group as RawTable).loadConfigs) or nil
-            for _, loadConfig in ipairs(loads or {}) do
-                local loadFields = validation.asTable(loadConfig)
-                local cargo = loadFields ~= nil and validation.asTable((loadFields as RawTable).cargoEntry) or nil
-                if cargo ~= nil then
-                    cargoSeatReferences((cargo as RawTable).seats, bindings, #seats)
-                end
-            end
-        end
+        visitCargo(transport as RawTable, function(cargo: RawTable): boolean
+            cargoSeatReferences(cargo.seats, bindings, #seats)
+            return false
+        end)
     end
     return bindings
 end
@@ -295,6 +303,7 @@ end
 
 local module: SwayingWaying.ModelReferences = {
     seats = seatEntries,
+    visitCargo = visitCargo,
     resolveIndexed = resolveIndexed,
     placements = collectPlacements,
     collect = collect, hasReferences = hasReferences, retarget = retarget, validate = validate, defaultLabels = defaultLabels,

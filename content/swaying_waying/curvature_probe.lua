@@ -18,6 +18,7 @@ end
 
 local logger = ug_require("apasz_swaying_waying::/swaying_waying/logger.lua")
 
+local values = ug_require("apasz_swaying_waying::/swaying_waying/values.lua")
 local MAX_CARRIAGES = 4
 local MAX_SAMPLES = 256
 local SAMPLE_INTERVAL_MS = 100
@@ -43,7 +44,7 @@ local function numberText(value)
 	if value == nil then
 		return "unavailable"
 	end
-	if type(value) == "number" and value > -math.huge and value < math.huge then
+	if values.finite(value) then
 		return string.format("%.9g", value)
 	end
 	return "invalid(" .. tostring(value) .. ")"
