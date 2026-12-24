@@ -384,6 +384,14 @@ global record SwayingWaying
         seen: {ModelNode: boolean}
     end
 
+    enum SkinnedBodyMode
+        "none"
+        "unsafe"
+        "container"
+        "rigidTilt"
+        "localTilt"
+    end
+
     record ModelAnalysis
         index: function({any}, {string: boolean}, {string: boolean}): {ModelNode: NodeIndex}
         activeRoots: function(string, {any}, integer): {ModelNode} | nil
@@ -391,7 +399,7 @@ global record SwayingWaying
         placementTargets: function({ModelNode}, {string: boolean}, {ModelNode: NodeIndex}): {{string: boolean}} | nil
         bodyTargets: function({ModelNode}, {string: boolean}, {ModelNode: NodeIndex}): {{string: boolean}} | nil
         fixedAxleBodies: function({ModelNode}, {ModelNode: NodeIndex}, {string: boolean}): {ModelNode: ModelNode} | nil
-        bodyWithSkinnedPlacements: function({ModelNode}, {string: boolean}, {ModelNode: NodeIndex}, {string: boolean}): {{string: boolean}} | nil, boolean
+        bodyWithSkinnedPlacements: function({ModelNode}, {string: boolean}, {ModelNode: NodeIndex}, {string: boolean}, boolean): {{string: boolean}} | nil, SkinnedBodyMode
         sections: function(string, {ModelNode}, {string: boolean}, PlacementData, {ModelNode: NodeIndex}): {ModelSection} | nil
     end
 
@@ -401,7 +409,7 @@ global record SwayingWaying
         axleNames: {string: boolean}
         emissionGroups: {string: boolean}
         placementGroups: {string: boolean}
-        skinnedPlacements: boolean
+        skinnedBody: SkinnedBodyMode
         fixedAxleBodies: {ModelNode: ModelNode} | nil
         pivot: number
         references: ReferenceTargets
@@ -812,6 +820,7 @@ global record SwayingWaying
     end
 
     record ResourcePaths
+        directory: function(string): string
         trfCandidates: function(string, string): {string}
         scriptCandidates: function(string, string): {string}, {string}
     end

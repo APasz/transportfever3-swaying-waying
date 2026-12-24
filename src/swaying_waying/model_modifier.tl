@@ -140,7 +140,7 @@ local function prepareModel(
         local draftMetadata = draftTable.metadata as DynamicTable
         -- Its own modifier intentionally skips custom transformators. Calling its
         -- idempotent adapter first keeps the particle wrapper in either mod order.
-        if swayEnabled then
+        if options ~= nil then
             compatibility.prepare(fileName, draft)
         end
         local counts = nodes.validate(draft)
@@ -155,7 +155,7 @@ local function prepareModel(
         local draftTransformatorConfig = dynamicTable(draftMetadata.transformatorConfig)
         local draftName = transformatorName(draftTransformatorConfig)
 
-        if not swayEnabled then
+        if options == nil then
             if cameraPlan == nil then
                 return finish(anchorsChanged or cameraCompatibilityChanged)
             end
@@ -211,7 +211,7 @@ local function prepareModel(
             configTable = { skipFromLod = result.activeLodCount }
             draftMetadata.transformatorConfig = configTable
         end
-        if result.transformatorLodCount ~= nil then
+        if result.transformatorLodCount ~= nil and result.transformatorLodCount ~= configTable.skipFromLod then
             configTable.skipFromLod = result.transformatorLodCount
         end
         local params: DynamicTable

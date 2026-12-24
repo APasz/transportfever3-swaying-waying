@@ -1,6 +1,7 @@
 local nodes = ug_require("apasz_swaying_waying::/swaying_waying/model_nodes.lua") as SwayingWaying.ModelNodes
 local values = ug_require("apasz_swaying_waying::/swaying_waying/values.lua") as SwayingWaying.Values
 local policy = ug_require("apasz_swaying_waying::/swaying_waying/model_policy.lua") as SwayingWaying.ModelPolicy
+local paths = ug_require("apasz_swaying_waying::/swaying_waying/resource_paths.lua") as SwayingWaying.ResourcePaths
 local references = ug_require("apasz_swaying_waying::/swaying_waying/model_references.lua") as SwayingWaying.ModelReferences
 local config = ug_require("apasz_swaying_waying::/swaying_waying/camera_config.lua") as SwayingWaying.CameraConfig
 local logger = ug_require("apasz_swaying_waying::/swaying_waying/logger.lua") as SwayingWaying.Logger
@@ -20,8 +21,11 @@ local FREIGHT_END_INSET = 0.5
 local FREIGHT_HEIGHT_CLEARANCE = 0.5
 local MATCH_TOLERANCE = 0.0001
 local CAMERA_SAFE_ANIMATION_FILES: {string: boolean} = {
-    [constants.BASE_TILT_ANIMATION:gsub("^::", "")] = true,
+    [constants.BASE_TILT_ANIMATION] = true,
+    [string.gsub(constants.BASE_TILT_ANIMATION, "^::", "")] = true,
     ["jr_e353_series_tf3::/vehicle/train/jr_east_e353/ani/tilt_15.ani"] = true,
+    ["jrc_383_shinano_1::/vehicle/train/jrc383/ani/tilt.ani"] = true,
+    ["jrk_885_white_sonic_1::/vehicle/train/jrk885/ani/tilt.ani"] = true,
     ["devers_1::/vehicle/train/devers/ani/devers_roll.ani"] = true,
 }
 
@@ -52,38 +56,50 @@ local record FrameIndex
     duplicates: {string: boolean}
 end
 
+local record AnchorContext
+    motion: {string: boolean}
+    placements: {string: boolean}
+    directory: string
+end
+
 local record Bounds
     minimum: {number}
     maximum: {number}
 end
 
-local function safeAnimations(node: ModelNode, motion: {string: boolean}): boolean
-    if motion[nodes.name(node, "")] or node.animations == nil then
-        return true
-    end
-    for _, entry in pairs(node.animations as {string: any}) do
+local function safeAnimations(animations: {string: any}, directory: string): boolean
+    for _, entry in pairs(animations) do
         local id = policy.animationFile(entry)
         -- Authored visibility animations can collapse a node's axes to zero.
-        -- Allow only known non-collapsing transforms.
-        if id == nil or not CAMERA_SAFE_ANIMATION_FILES[(id as string):gsub("^::", "")] then
+        -- Keep explicit namespaces intact, including the base game's "::".
+        if id == nil then return false end
+        if not CAMERA_SAFE_ANIMATION_FILES[id] and not CAMERA_SAFE_ANIMATION_FILES[directory .. id] then
             return false
         end
     end
     return true
 end
 
-local function indexRoot(root: ModelNode, motion: {string: boolean}, placements: {string: boolean}): FrameIndex
+local function indexRoot(root: ModelNode, anchors: AnchorContext | nil): FrameIndex
     local rootFrame: Frame = {
         node = root, parent = nil, pose = nodes.transform(root), moving = false, cameraSafe = true, dynamicNode = root,
     }
     local result: FrameIndex = { root = rootFrame, names = {}, duplicates = {} }
     local function visit(frame: Frame)
         local name = nodes.name(frame.node, "")
-        frame.moving = frame.moving or motion[name] == true
-        frame.cameraSafe = frame.cameraSafe and safeAnimations(frame.node, motion)
-        local animations = frame.node.animations
-        if motion[name] or placements[name] or (animations ~= nil and next(animations as {string: any}) ~= nil) then
-            frame.dynamicNode = frame.node
+        -- Capture and validation only need poses. Track motion when selecting anchors.
+        if anchors ~= nil then
+            local context = anchors as AnchorContext
+            local injected = context.motion[name] == true
+            frame.moving = frame.moving or injected
+            local animations = frame.node.animations
+            local animated = animations ~= nil and next(animations as {string: any}) ~= nil
+            if animated and not injected and frame.cameraSafe then
+                frame.cameraSafe = safeAnimations(animations as {string: any}, context.directory)
+            end
+            if injected or context.placements[name] or animated then
+                frame.dynamicNode = frame.node
+            end
         end
         if name ~= "" then
             if result.names[name] ~= nil then
@@ -103,17 +119,17 @@ local function indexRoot(root: ModelNode, motion: {string: boolean}, placements:
     return result
 end
 
-local function modelRoots(model: RawTable): {ModelNode}
+local function cameraLods(model: RawTable): {any}
     local lods = values.asArray(model.lods)
     assert(lods ~= nil and #lods > 0, "Camera models need a LOD hierarchy")
-    local result: {ModelNode} = {}
-    for _, entry in ipairs(lods as {any}) do
-        local lod = values.asTable(entry)
-        local root = lod ~= nil and nodes.get((lod as RawTable).node) or nil
-        assert(root ~= nil, "Camera models need a valid root in every LOD")
-        result[#result + 1] = root as ModelNode
-    end
-    return result
+    return lods as {any}
+end
+
+local function cameraRoot(entry: any): ModelNode
+    local lod = values.asTable(entry)
+    local root = lod ~= nil and nodes.get((lod as RawTable).node) or nil
+    assert(root ~= nil, "Camera models need a valid root in every LOD")
+    return root as ModelNode
 end
 
 local function cameraScope(model: RawTable): {RawTable: boolean} | nil
@@ -153,10 +169,10 @@ local function cameraScope(model: RawTable): {RawTable: boolean} | nil
     return plain and scope or nil
 end
 
-local function modelIndices(model: RawTable, motion: {string: boolean}, placements: {string: boolean}): {FrameIndex}
+local function modelIndices(model: RawTable, anchors: AnchorContext | nil): {FrameIndex}
     local result: {FrameIndex} = {}
-    for _, root in ipairs(modelRoots(model)) do
-        result[#result + 1] = indexRoot(root, motion, placements)
+    for i, lod in ipairs(cameraLods(model)) do
+        result[i] = indexRoot(cameraRoot(lod), anchors)
     end
     return result
 end
@@ -217,7 +233,7 @@ local function validate(model: RawTable, positions: any)
     local entries = values.asArray(positions)
     assert(entries ~= nil and values.arraySize(entries as RawTable) ~= nil, "Camera positions must be a dense array")
     nodes.validate(model)
-    local indices = modelIndices(model, {}, {})
+    local indices = modelIndices(model, nil)
     for _, entry in ipairs(entries as {any}) do
         local camera = cameraEntry(entry)
         local group = camera.group as string or ""
@@ -486,6 +502,17 @@ local function freightView(fileName: string, model: RawTable, index: FrameIndex,
     return { sourceGroup = group, stableGroup = group, pose = pose, fov = DEFAULT_FOV }
 end
 
+local function isCrew(seat: RawTable | nil): boolean
+    return seat ~= nil and (seat as RawTable).crew == true
+end
+
+local function hasCrew(seats: {any}): boolean
+    for _, entry in ipairs(seats) do
+        if isCrew(values.asTable(entry)) then return true end
+    end
+    return false
+end
+
 local function capture(fileName: string, model: RawTable, mode: SwayingWaying.CameraMode,
     extra: boolean | nil): SwayingWaying.CameraPlan
     assert(extra == nil or type(extra) == "boolean", "Extra cameras switch must be a boolean")
@@ -494,17 +521,20 @@ local function capture(fileName: string, model: RawTable, mode: SwayingWaying.Ca
         return plan
     end
     local metadata = model.metadata as RawTable
-    local placement = policy.placement(references.placements(metadata))
-    plan.placementGroups = placement.groups
-    local index = indexRoot(modelRoots(model)[1], {}, placement.groups)
-    local authored = authoredViews(metadata, index)
     local seats = references.seats(metadata)
     assert(type(config.multipleCrewSeats) == "boolean", "Multiple crew cameras switch must be a boolean")
+    if extra ~= true and metadata.cameraConfig == nil and not hasCrew(seats) then
+        return plan
+    end
+    local placement = policy.placement(references.placements(metadata))
+    plan.placementGroups = placement.groups
+    local index = indexRoot(cameraRoot(cameraLods(model)[1]), nil)
+    local authored = authoredViews(metadata, index)
     local crewSeat = 0
     local preferredForward, preferredDriving = false, false
     for _, entry in ipairs(seats) do
         local seat = values.asTable(entry)
-        if seat ~= nil and (seat as RawTable).crew == true then
+        if isCrew(seat) then
             crewSeat = crewSeat + 1
             local view = seatView(index, seat as RawTable, authored, placement)
             if view ~= nil then
@@ -532,7 +562,7 @@ local function capture(fileName: string, model: RawTable, mode: SwayingWaying.Ca
     if extra == true and #plan.views == 0 then
         for _, entry in ipairs(seats) do
             local seat = values.asTable(entry)
-            if seat ~= nil and (seat as RawTable).crew ~= true then
+            if seat ~= nil and not isCrew(seat) then
                 local view = seatView(index, seat as RawTable, authored, placement)
                 if view ~= nil then
                     plan.views[1] = view as CameraView
@@ -637,7 +667,9 @@ local function apply(fileName: string, model: RawTable, plan: SwayingWaying.Came
             motion[wrapped.rollName] = true
         end
     end
-    local indices = modelIndices(model, motion, plan.placementGroups)
+    local indices = modelIndices(model, {
+        motion = motion, placements = plan.placementGroups, directory = paths.directory(fileName),
+    })
     local metadata = model.metadata as RawTable
     local existing = authoredViews(metadata, indices[1])
     local descriptions: CameraDescriptions | nil = config.hudEnabled and {} or nil

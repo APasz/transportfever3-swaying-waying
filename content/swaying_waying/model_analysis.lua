@@ -22,6 +22,10 @@ local authoring = ug_require("apasz_swaying_waying::/swaying_waying/model_author
 
 local MAX_NODE_DEPTH = constants.MAX_MODEL_NODE_DEPTH
 
+local function hasSkin(node)
+	return node.skin ~= nil or node.skinMaterials ~= nil
+end
+
 local function visit(node, parent, index, names, placements)
 	assert(not index.seen[node], "Model hierarchy reuses a node in multiple positions")
 	index.seen[node] = true
@@ -41,7 +45,7 @@ local function visit(node, parent, index, names, placements)
 	end
 	local hasAxle = names[name] == true
 	local swayable = not hasAxle and nodes.hasContent(node)
-	local rigid = node.skin == nil and node.skinMaterials == nil
+	local rigid = not hasSkin(node)
 	if not rigid then
 		index.hasSkin = true
 	end
@@ -240,7 +244,7 @@ local function withinSkin(node, index)
 	local parent = index.parents[node]
 	while parent ~= nil do
 		local current = parent
-		if current.skin ~= nil or current.skinMaterials ~= nil then
+		if hasSkin(current) then
 			return true
 		end
 		parent = index.parents[current]
@@ -248,15 +252,73 @@ local function withinSkin(node, index)
 	return false
 end
 
-local function tiltingBody(tilting, index, placements)
+local function isLocalSkin(node, placements)
+	if node.skin == nil or node.children == nil then
+		return false
+	end
+	local animated = false
+	for _, bone in ipairs(node.children) do
+		if
+			placements[nodes.name(bone, "")]
+			or nodes.hasContent(bone)
+			or (bone.children ~= nil and #bone.children > 0)
+		then
+			return false
+		end
+		if bone.animations ~= nil and next(bone.animations) ~= nil then
+			animated = true
+		end
+	end
+	return animated
+end
+
+local function hasOnlyLocalSkins(body, index, placements)
+	if index.axles[body] or hasSkin(body) or body.children == nil then
+		return false
+	end
+	local visual = nodes.hasContent(body)
+	for _, child in ipairs(body.children) do
+		if placements[nodes.name(child, "")] then
+			return false
+		end
+		if index.rigid[child] then
+			visual = visual or index.swayable[child] == true
+		elseif not isLocalSkin(child, placements) then
+			return false
+		end
+	end
+	return visual
+end
+
+local function rigidPath(node, container, index)
+	local current = node
+	while current ~= nil and current ~= container do
+		if not index.rigid[current] then
+			return false
+		end
+		current = index.parents[current]
+	end
+	return current == container
+end
+
+local function tiltingBody(tilting, index, placements, container, fallback)
 	local candidate = nil
 	for _, node in ipairs(tilting) do
 		local name = nodes.name(node, "")
-		if index.swayable[node] and index.rigid[node] and not placements[name] and not withinSkin(node, index) then
-			if name == "" or #index.names[name] ~= 1 or candidate ~= nil then
+
+		local sibling = index.parents[node] == container
+		if
+			index.swayable[node]
+			and not placements[name]
+			and (sibling or (not fallback and rigidPath(node, container, index)))
+		then
+			if candidate ~= nil then
 				return nil
 			end
-			candidate = name
+			if not index.rigid[node] and (not fallback or not hasOnlyLocalSkins(node, index, placements)) then
+				return nil
+			end
+			candidate = node
 		end
 	end
 	return candidate
@@ -323,26 +385,30 @@ local function fixedAxleBodies(roots, indices, axles)
 	return separate and combined and bodies or nil
 end
 
-local function hasSiblingBogies(container, index, axles)
+local function bogieLayout(container, index, axles, body)
 	if container.children == nil then
-		return false
+		return 0, 0, false
 	end
-	local bogies = 0
-	local hasBody = false
+	local branches, axleCount = 0, 0
+	local direct = true
+	local hasBody = body ~= container
 	for _, child in ipairs(container.children) do
 		if index.axles[child] then
-			if directAxleCount(child, index, axles) == 0 then
-				return false
-			end
-			bogies = bogies + 1
+			local count = directAxleCount(child, index, axles)
+			direct = direct and count > 0
+			branches = branches + 1
+			axleCount = axleCount + count
 		elseif index.rigid[child] and index.swayable[child] then
 			hasBody = true
 		end
 	end
-	return hasBody and bogies >= 2
+	return branches, axleCount, direct and hasBody
 end
 
-local function skinnedPlacementContainer(root, placements, index)
+local function skinnedBody(root, placements, index, fallback)
+	if not index.hasSkin then
+		return nil, "none"
+	end
 	local container = root
 	local children = root.children
 	if children ~= nil and #children == 1 then
@@ -352,70 +418,106 @@ local function skinnedPlacementContainer(root, placements, index)
 		end
 	end
 
-	local hasBone = false
+	local hasBone, separatePlacement = false, false
 	for name in pairs(placements) do
 		local entries = index.names[name]
 		if entries ~= nil then
-			if #entries ~= 1 then
-				return nil
-			end
-			if entries[1] ~= container then
-				if not withinSkin(entries[1], index) then
-					return nil
+			for _, entry in ipairs(entries) do
+				if withinSkin(entry, index) then
+					if #entries ~= 1 then
+						return nil, "unsafe"
+					end
+					hasBone = true
+				elseif entry ~= container then
+					separatePlacement = true
 				end
-				hasBone = true
 			end
 		end
 	end
-	return hasBone and container or nil
+	if not hasBone or separatePlacement then
+		return nil, "none"
+	end
+	if hasSkin(root) or (container ~= root and hasSkin(container)) then
+		return nil, "unsafe"
+	end
+	if index.tilting == nil then
+		return container, "container"
+	end
+	local body = tiltingBody(index.tilting, index, placements, container, fallback)
+	if body == nil then
+		return nil, "unsafe"
+	end
+	return body, fallback and "localTilt" or "rigidTilt"
 end
 
-local function skinnedBody(root, placements, index, axles)
-	if not index.hasSkin then
-		return nil, false
-	end
-	local container = skinnedPlacementContainer(root, placements, index)
-	if container == nil then
-		return nil, false
-	end
-	if index.tilting ~= nil then
-		return tiltingBody(index.tilting, index, placements), true
-	end
-	if not hasSiblingBogies(container, index, axles) then
-		return nil, false
-	end
-	local name = nodes.name(container, "")
-	if name == "" or #index.names[name] ~= 1 then
-		return nil, true
-	end
-	return name, true
-end
+local function consistentSkinnedBody(roots, placements, indices, axles, count, fallback)
+	local first = nil
+	local mode = "none"
+	local expectedBogies, expectedAxles = 0, 0
 
-local function bodyWithSkinnedPlacements(roots, placements, indices, axles)
-	if #roots == 0 or next(placements) == nil then
-		return nil, false
-	end
-	local first, recognized = skinnedBody(roots[1], placements, indices[roots[1]], axles)
-	if recognized and first == nil then
-		return nil, true
-	end
-
-	for lodIndex = 2, #roots do
+	for lodIndex = 1, count do
 		local root = roots[lodIndex]
-		local candidate, matched = skinnedBody(root, placements, indices[root], axles)
-		if matched ~= recognized or candidate ~= first then
-			return nil, true
+		local index = indices[root]
+		local body, current = skinnedBody(root, placements, index, fallback)
+		if body ~= nil then
+			local container = current == "container" and body or index.parents[body]
+			local branches, axleCount, valid = bogieLayout(container, index, axles, body)
+			if current == "container" and branches < 2 and axleCount == 0 then
+				body, current = nil, "none"
+			elseif not valid or (branches < 2 and current ~= "rigidTilt") then
+				return nil, "unsafe"
+			elseif lodIndex == 1 then
+				expectedBogies, expectedAxles = branches, axleCount
+			elseif branches ~= expectedBogies or axleCount ~= expectedAxles then
+				return nil, "unsafe"
+			end
+		end
+		if current == "unsafe" or (lodIndex > 1 and current ~= mode) then
+			return nil, "unsafe"
+		end
+		mode = current
+		if body ~= nil then
+			local name = nodes.name(body, "")
+			if name == "" or #index.names[name] ~= 1 or (first ~= nil and first ~= name) then
+				return nil, "unsafe"
+			end
+			first = name
+		end
+	end
+	return first, mode
+end
+
+local function bodyWithSkinnedPlacements(roots, placements, indices, axles, automaticRange)
+	local count = #roots
+	if count == 0 or next(placements) == nil then
+		return nil, "none"
+	end
+	local first, mode = consistentSkinnedBody(roots, placements, indices, axles, count, false)
+	if mode == "unsafe" then
+		while count > 0 do
+			local root = roots[count]
+			if indices[root].axles[root] then
+				break
+			end
+			count = count - 1
+		end
+		if count == 0 or (count < #roots and not automaticRange) then
+			return nil, "unsafe"
+		end
+		first, mode = consistentSkinnedBody(roots, placements, indices, axles, count, true)
+		if first == nil then
+			return nil, "unsafe"
 		end
 	end
 	if first == nil then
-		return nil, false
+		return nil, mode
 	end
 	local target = { [first] = true }
 	local result = {}
-	for i = 1, #roots do
+	for i = 1, count do
 		result[i] = target
 	end
-	return result, true
+	return result, mode
 end
 
 local function placementBodyTargetsByLod(roots, placementGroups, indices)

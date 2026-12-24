@@ -141,7 +141,7 @@ local function prepareModel(fileName, model, config, detailed, loadOptions)
 		end
 		local draftMetadata = draftTable.metadata
 
-		if swayEnabled then
+		if options ~= nil then
 			compatibility.prepare(fileName, draft)
 		end
 		local counts = nodes.validate(draft)
@@ -156,7 +156,7 @@ local function prepareModel(fileName, model, config, detailed, loadOptions)
 		local draftTransformatorConfig = dynamicTable(draftMetadata.transformatorConfig)
 		local draftName = transformatorName(draftTransformatorConfig)
 
-		if not swayEnabled then
+		if options == nil then
 			if cameraPlan == nil then
 				return finish(anchorsChanged or cameraCompatibilityChanged)
 			end
@@ -212,7 +212,7 @@ local function prepareModel(fileName, model, config, detailed, loadOptions)
 			configTable = { skipFromLod = result.activeLodCount }
 			draftMetadata.transformatorConfig = configTable
 		end
-		if result.transformatorLodCount ~= nil then
+		if result.transformatorLodCount ~= nil and result.transformatorLodCount ~= configTable.skipFromLod then
 			configTable.skipFromLod = result.transformatorLodCount
 		end
 		local params

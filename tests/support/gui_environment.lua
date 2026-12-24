@@ -17,9 +17,6 @@ local function new()
 	harness.calloutChildren = {}
 	harness.activeTool = { name = "FreeCam" }
 	harness.modParams = {}
-	_G._ = function(text)
-		return text
-	end
 	_G._react = { recipeReplace = {}, originalRecipeFn = {} }
 
 	local react, builtin, freeCam = {}, {}, {}
@@ -112,7 +109,8 @@ local function new()
 	function react.setDisableFocusable(value)
 		current.disableFocusable = value
 	end
-	function react.useInputAction()
+	function react.useInputAction(action)
+		assert(type(action) == "string", "Expected an input action name")
 		harness.inputHandlers = harness.inputHandlers + 1
 	end
 	for _, kind in ipairs({ "BoxLayout", "Component", "TextView", "FloatingLayoutChild" }) do
@@ -172,6 +170,9 @@ local function new()
 			return style
 		end,
 	}
+	local function checkPanel(id)
+		assert(harness.nodeRefs[id], "Expected a registered panel ID")
+	end
 	_G.api = {
 		type = { ComponentType = { TRANSPORT_VEHICLE = "tv", CARRIAGE_LIST = "cl", MODEL_INSTANCE_LIST = "mil" } },
 		util = {
@@ -181,10 +182,12 @@ local function new()
 		},
 		gui = {
 			byId = {
-				getSize = function()
+				getSize = function(id)
+					checkPanel(id)
 					return harness.panelSize
 				end,
-				isVisibleRecursive = function()
+				isVisibleRecursive = function(id)
+					checkPanel(id)
 					return harness.panelVisible
 				end,
 			},

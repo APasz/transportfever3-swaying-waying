@@ -5,37 +5,43 @@ local assertions = dofile("tests/assertions.lua")
 local assertEqual, assertNear = assertions.equal, assertions.near
 local fixture = dofile("tests/support/model_fixture.lua")
 local railModel = fixture.railModel
-local identity, childNamed, descendantNamed = fixture.identity, fixture.childNamed, fixture.descendantNamed
-local setPassengerComfort = fixture.setPassengerComfort
+local identity, childNamed = fixture.identity, fixture.childNamed
 local constants = ug_require("apasz_swaying_waying::/swaying_waying/constants.lua")
-local registeredModifier = nil
-_G.getCurrentModId = function()
-	return constants.MOD_ID
-end
+local registeredModifier
 _G.addModifier = function(kind, modifier)
 	assertEqual(kind, "loadModel", "mod registers a model modifier")
+	assert(type(modifier) == "function", "loadModel requires a callback")
 	registeredModifier = modifier
+end
+local function loadModel(fileName, model)
+	local modify = assert(registeredModifier, "loadModel must be registered before loading " .. fileName)
+	return modify(fileName, model)
 end
 dofile("content/mod.script.lua")
 local runFn = data().runFn
-runFn({}, {}, {
+local function startMod(params)
+	registeredModifier = nil
+	runFn({}, {}, params, nil)
+end
+
+startMod({
 	[constants.MOD_ID] = {
 		[constants.ENABLED_PARAM_KEY] = 1,
 		[constants.INTENSITY_PARAM_KEY] = 4,
 	},
-}, nil)
+})
 assertEqual(registeredModifier, nil, "disabled setting does not register the modifier")
 assertEqual(#messages, 1, "disabled startup emits one settings message")
 assert(messages[1]:find("Startup: enabled=false", 1, true), "disabled startup is explicit")
 
-runFn({}, {}, {
+startMod({
 	[constants.MOD_ID] = {
 		[constants.ENABLED_PARAM_KEY] = 2,
 		[constants.INTENSITY_PARAM_KEY] = 4,
 	},
-}, nil)
+})
 local defaultSettingsModel = railModel(nil)
-registeredModifier("example::/vehicle/train/default_settings.mdl", defaultSettingsModel)
+loadModel("example::/vehicle/train/default_settings.mdl", defaultSettingsModel)
 assertEqual(
 	defaultSettingsModel.metadata.transformatorConfig.params.swayingWaying.settings.rollBalance,
 	1.0,
@@ -90,7 +96,7 @@ assertEqual(
 	"omitted curve balance preserves existing sway"
 )
 
-runFn({}, {}, {
+startMod({
 	[constants.MOD_ID] = {
 		[constants.ENABLED_PARAM_KEY] = 2,
 		[constants.INTENSITY_PARAM_KEY] = 8,
@@ -104,7 +110,7 @@ runFn({}, {}, {
 		[constants.SAMPLING_DISTANCE_PARAM_KEY] = 2,
 		[constants.VEHICLE_VARIATION_PARAM_KEY] = 5,
 	},
-}, nil)
+})
 assertEqual(type(registeredModifier), "function", "enabled setting registers the modifier")
 local startup = messages[#messages]
 for _, detail in ipairs({
@@ -121,7 +127,7 @@ for _, detail in ipairs({
 	assert(startup:find(detail, 1, true), "startup includes " .. detail)
 end
 local configuredModel = railModel(nil)
-registeredModifier("example::/vehicle/train/configured.mdl", configuredModel)
+loadModel("example::/vehicle/train/configured.mdl", configuredModel)
 assertEqual(
 	configuredModel.metadata.transformatorConfig.params.swayingWaying.settings.rollBalance,
 	0.5,
@@ -187,7 +193,7 @@ do
 	log.message = function()
 		error("injected diagnostic failure")
 	end
-	local returned = registeredModifier("example::/vehicle/train/rollback_diagnostics.mdl", model)
+	local returned = loadModel("example::/vehicle/train/rollback_diagnostics.mdl", model)
 	log.message = originalMessage
 	assertEqual(returned, model, "failure returns the original model")
 	assert(childNamed(model.lods[1].node, constants.SWAY_NODE), "reporting failure does not undo a safe adaptation")
@@ -207,7 +213,7 @@ do
 			rawset(target, key, value)
 		end,
 	})
-	registeredModifier("example::/vehicle/train/rollback_configuration.mdl", model)
+	loadModel("example::/vehicle/train/rollback_configuration.mdl", model)
 	assertEqual(metadata.transformatorConfig, originalConfig, "late rollback preserves configuration identity")
 	assertEqual(originalConfig.params, originalParams, "late rollback preserves parameter identity")
 	assertEqual(originalParams.preserved, 42, "late rollback retains existing parameters")
@@ -215,7 +221,7 @@ do
 	assertEqual(root.children, children, "late rollback restores the original hierarchy")
 	assertEqual(metadata.seats[1].group, "RootNode", "late rollback restores retargeted references")
 	setmetatable(originalParams, nil)
-	registeredModifier("example::/vehicle/train/retry_after_rollback.mdl", model)
+	loadModel("example::/vehicle/train/retry_after_rollback.mdl", model)
 	assertEqual(
 		type(childNamed(root, constants.SWAY_NODE)),
 		"table",
@@ -224,12 +230,12 @@ do
 end
 
 do
-	runFn({}, {}, { just_more_weather_1 = {} }, nil)
+	startMod({ just_more_weather_1 = {} })
 	local model = railModel("::/vehicle/train/shared/default_train.trf")
 	model.metadata.snowPowderCompatibility = true
 	model.metadata.snowPowderFailure = true
 	local config = model.metadata.transformatorConfig
-	registeredModifier("example::/vehicle/train/rollback_compatibility.mdl", model)
+	loadModel("example::/vehicle/train/rollback_compatibility.mdl", model)
 	assertEqual(
 		config.transformator.name,
 		"::/vehicle/train/shared/default_train.trf",
@@ -273,13 +279,12 @@ do
 		assertEqual(sway.labels[index], expected.label, "saved mode positions retain their meaning")
 		assertEqual(enabled, expected.enabled, "both active sway modes enable motion")
 		assertEqual(config.speedDependent, expected.speedDependent, "only Speedless Sway bypasses speed scaling")
-		registeredModifier = nil
-		runFn({}, {}, saved, nil)
+		startMod(saved)
 		local model = railModel(nil)
 		model.metadata.cameraConfig = nil
 		model.metadata.seatProvider =
 			{ seats = { { crew = true, animation = "driving", group = "RootNode", transf = identity() } } }
-		registeredModifier("tests::/sway_mode_" .. index .. ".mdl", model)
+		loadModel("tests::/sway_mode_" .. index .. ".mdl", model)
 		assertEqual(
 			#model.metadata.cameraConfig.positions,
 			expected.enabled and 2 or 1,
@@ -316,9 +321,9 @@ do
 		assertEqual(detailed, expected, "saved model diagnostic positions resolve to booleans")
 		assertEqual(config.modelDiagnostics, nil, "diagnostic settings stay outside runtime motion configuration")
 	end
-	runFn({}, {}, { [constants.MOD_ID] = { [diagnostics.key] = 2 } }, nil)
+	startMod({ [constants.MOD_ID] = { [diagnostics.key] = 2 } })
 	local firstDetailed = #messages + 1
-	registeredModifier("tests::/ui_diagnostics.mdl", railModel(nil))
+	loadModel("tests::/ui_diagnostics.mdl", railModel(nil))
 	assertEqual(#messages, firstDetailed + 1, "the in-game option adds a LOD report to the model summary")
 	assert(messages[#messages]:find(" LOD 0: applied", 1, true), "the in-game option reaches model reporting")
 	assertEqual(#verboseMessages, 0, "model diagnostics do not require general debug logging")
@@ -381,13 +386,7 @@ do
 		assertEqual(extra, index > 4, "Extra coverage is independent of the camera motion mode")
 		assertEqual(byId.cameras.labels[index], cameraLabels[index], "camera labels retain the original saved order")
 		assertEqual(motion.cameras, nil, "camera settings stay outside runtime motion configuration")
-		registeredModifier = nil
-		runFn(
-			{},
-			{},
-			{ [constants.MOD_ID] = { [constants.ENABLED_PARAM_KEY] = 1, [constants.CAMERAS_PARAM_KEY] = index } },
-			nil
-		)
+		startMod({ [constants.MOD_ID] = { [constants.ENABLED_PARAM_KEY] = 1, [constants.CAMERAS_PARAM_KEY] = index } })
 		assertEqual(
 			type(registeredModifier) == "function",
 			mode == "Stable" or mode == "Both",
@@ -398,12 +397,12 @@ do
 			model.metadata.cameraConfig = nil
 			model.metadata.seatProvider =
 				{ seats = { { crew = true, animation = "driving", group = "RootNode", transf = identity() } } }
-			registeredModifier("tests::/camera_only.mdl", model)
+			loadModel("tests::/camera_only.mdl", model)
 			assertEqual(#model.metadata.cameraConfig.positions, 1, "stable camera selection reaches the model loader")
 			assertEqual(model.metadata.transformatorConfig, nil, "stable camera-only mode leaves sway disabled")
 			model = railModel(nil)
 			model.metadata.cameraConfig, model.metadata.seats = nil, nil
-			registeredModifier("tests::/freight_camera_only.mdl", model)
+			loadModel("tests::/freight_camera_only.mdl", model)
 			assertEqual(
 				model.metadata.cameraConfig ~= nil,
 				extra,
@@ -419,13 +418,13 @@ do
 	local weatherAdapter = moduleOverrides[weatherModule]
 	local wagon = dofile("tests/support/wagon_cameras.lua").new({ extras = {} })
 	local imports = { just_more_weather_1 = 0, dome_wagon_cameras = 0 }
-	_G.ug_require = function(name)
+	harness.setLoader(function(name)
 		local namespace = name:match("^(.-)::")
 		if imports[namespace] ~= nil then
 			imports[namespace] = imports[namespace] + 1
 		end
 		return harness.require(name)
-	end
+	end)
 	local cases = {
 		{ name = "absent", installed = false, weather = false, cameras = false },
 		{ name = "disabled", installed = true, weather = false, cameras = false },
@@ -449,10 +448,10 @@ do
 		end
 		local callsBefore, warningsBefore = harness.snowPowderCalls, #warnings
 		local weatherImports, cameraImports = imports.just_more_weather_1, imports.dome_wagon_cameras
-		runFn({}, {}, not case.missingParams and params or nil, nil)
+		startMod(not case.missingParams and params or nil)
 		local model = railModel("::/vehicle/train/shared/default_train.trf")
 		model.metadata.snowPowderCompatibility = true
-		registeredModifier("tests::/optional_mods_" .. case.name .. ".mdl", model)
+		loadModel("tests::/optional_mods_" .. case.name .. ".mdl", model)
 		local runtime = assert(model.metadata.transformatorConfig.params.swayingWaying)
 		assertEqual(
 			runtime.originalTransformator,
@@ -481,22 +480,11 @@ do
 	moduleOverrides[weatherModule] = weatherAdapter
 	moduleOverrides["dome_wagon_cameras::/camera_logic.lua"] = nil
 	moduleOverrides["dome_wagon_cameras::/camera_positions.lua"] = nil
-	_G.ug_require = harness.require
+	harness.setLoader(harness.require)
 end
 
 do
 	local wagon = dofile("tests/support/wagon_cameras.lua").new({ extras = {} })
-	local normalize, layout = wagon.logic.normalizeList, wagon.logic.layout
-	local normalizations = 0
-	wagon.logic.normalizeList = function(raw)
-		normalizations = normalizations + 1
-		return normalize(raw)
-	end
-	wagon.logic.layout = function(metadata, defaults)
-		local result = layout(metadata)
-		result.default.fov = defaults.fov
-		return result
-	end
 	local logicModule = "dome_wagon_cameras::/camera_logic.lua"
 	local positionsModule = "dome_wagon_cameras::/camera_positions.lua"
 	moduleOverrides[logicModule] = wagon.logic
@@ -509,35 +497,35 @@ do
 	end
 	for loadIndex, fov in ipairs({ 65, 75 }) do
 		moduleOverrides[positionsModule] = { default = { fov = fov } }
-		runFn({}, {}, startupParams(true), nil)
+		startMod(startupParams(true))
 		for modelIndex = 1, 2 do
 			local model = railModel("::/vehicle/train/shared/default_train.trf")
-			registeredModifier("tests::/reload_" .. loadIndex .. "_" .. modelIndex .. ".mdl", model)
+			loadModel("tests::/reload_" .. loadIndex .. "_" .. modelIndex .. ".mdl", model)
 			assertEqual(model.metadata.metadata.domeWagonCameras.default.fov, fov, "new loads refresh camera settings")
 		end
-		assertEqual(normalizations, loadIndex, "camera settings are normalized once per load")
+		assertEqual(wagon.normalizations, loadIndex, "camera settings are normalized once per load")
 	end
 	local warningsBefore = #warnings
 	moduleOverrides[logicModule] = {}
-	runFn({}, {}, startupParams(true), nil)
+	startMod(startupParams(true))
 	local model = railModel("::/vehicle/train/shared/default_train.trf")
-	registeredModifier("tests::/failed_camera_lookup.mdl", model)
+	loadModel("tests::/failed_camera_lookup.mdl", model)
 	assert(model.metadata.transformatorConfig.params.swayingWaying, "failed camera lookup preserves sway")
 	assertEqual(model.metadata.metadata.domeWagonCameras, nil, "invalid camera APIs cannot publish a layout")
 	assertEqual(#warnings, warningsBefore + 1, "failed camera API lookup is reported")
 	moduleOverrides[logicModule] = wagon.logic
-	runFn({}, {}, startupParams(true), nil)
+	startMod(startupParams(true))
 	model = railModel("::/vehicle/train/shared/default_train.trf")
-	registeredModifier("tests::/recovered_camera_lookup.mdl", model)
+	loadModel("tests::/recovered_camera_lookup.mdl", model)
 	assert(model.metadata.metadata.domeWagonCameras, "new loads retry a previously failed camera API lookup")
 	for _, active in ipairs({ false, true }) do
 		local params = startupParams(active)
-		runFn({}, {}, params, nil)
+		startMod(params)
 		params.just_more_weather_1 = not active and {} or nil
 		params.dome_wagon_cameras = not active and {} or nil
 		model = railModel("::/vehicle/train/shared/default_train.trf")
 		model.metadata.snowPowderCompatibility = true
-		registeredModifier("tests::/startup_snapshot_" .. tostring(active) .. ".mdl", model)
+		loadModel("tests::/startup_snapshot_" .. tostring(active) .. ".mdl", model)
 		assertEqual(
 			model.metadata.transformatorConfig.params.swayingWaying.originalTransformator,
 			active and "just_more_weather_1::/vehicle/jmw/jmw_train.trf" or "::/vehicle/train/shared/default_train.trf",

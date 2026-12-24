@@ -59,6 +59,8 @@ On trains such as the NSW Mariyung, the body, doors and lights sit alongside the
 
 When a rig has one detected body group, separate rigid fittings such as couplers receive the same motion about that body's pivot. Their original placement groups retain authored track steering, while axle branches and skinned articulation connectors stay outside this added motion. Paired couplers on adjoining carriages are not synchronised with one another.
 
+If the normal checks cannot identify a consistent body on a train with skinned gangways, the adapter checks the detailed LODs again. On the JR Kyushu 885, the tilting body carries the blinds and wipers. These move with the body while the separate pantograph and gangways keep their authored motion. The camera check resolves relative tilt animations within the model's own directory.
+
 Emitted models using the wiki's `transformatorConfig.params.randomGroups[].locators` convention follow the corresponding moving attachments, including unanimated anchors beyond the sway LOD limit. Non-empty model lists count as body content even when the parent contains only fixed wheels. Other parameter schemas remain opaque. Mid Century Boxcars' randomly emitted bodies are supported; its inconsistent LOD 1 wheel names are recognised for sway exclusion without changing authored names or the native axle configuration.
 
 When James' Reusable US Assets is active, turn off its **Enable Railcar Swaying** option. Both mods deliberately preserve custom transformators, so enabling both sway implementations stacks their motion on vehicles that use James' helper.
@@ -76,6 +78,10 @@ The rail snow-powder particle transformator from Realistic Environment Pro (form
 **Cayde's Track Cant** (`cayde_devers_1`) is declared incompatible with Swaying Waying. Disable one of the two mods; compatibility support is not planned at present. Its cached hierarchy indices and incomplete callback forwarding prevent supported use together. The original **Real Track Cant** (`devers_1`) remains supported in either mod order.
 
 ### Installed-mod sway audit
+
+On 2026-12-24 the offline comparison covered 15,465 vanilla and installed mod files with both camera modes enabled. All 11,819 previously adapted files retained the same prepared hierarchies, animation bindings, attachment targets and camera positions. Another 690 files across 11 packs accepted sway. The same six Kessel 200 files failed transform validation.
+
+The game log confirmed sway in LODs 0 and 1 for all 302 E257, 14 White Sonic 885 and 79 681 model files. Separate scripted checks covered forward and reverse motion, the original animation callbacks and the placement of wheels and gangways.
 
 On 2026-12-21 the offline checker adapted 10,794 of 11,031 candidate files. Another 29 models kept their own suspension, 149 were skipped, 53 were non-rail and six Kessel 200 wagons failed transform validation. No previously supported model became a skip or failure.
 
@@ -121,7 +127,7 @@ Placement prefers valid crew viewpoints facing within 45 degrees of the model's 
 
 The internal `multipleCrewSeats` boolean in `src/swaying_waying/camera_config.tl` defaults to false. In the regular camera modes, enabling it creates the selected views for every valid crew seat, including reverse-facing drivers, firemen, and assistants. Exact duplicate viewpoints are suppressed; passenger seats are excluded. Extra modes always select one representative viewpoint. Regenerate Lua and reload the save after changing the developer switch.
 
-Generated camera anchors exist in every model LOD. They stay outside animation branches that could collapse their axes when crew or lights are hidden. Cameras can follow native tilt, the E353's `tilt_15` animation and Real Track Cant roll. Views without a safe anchor are skipped and logged. Distant LODs retain the viewpoint without enabling procedural motion beyond its configured range. Camera failures leave independently safe sway work intact. Existing author opt-outs and author-owned sway exclusions still apply.
+Generated camera anchors exist in every model LOD. They stay outside animation branches that could collapse their axes when crew or lights are hidden. Cameras can follow native tilt, the verified tilt animations on the E353, 885 and 383, and Real Track Cant roll. Views without a safe anchor are skipped and logged. Distant LODs retain the viewpoint without enabling procedural motion beyond its configured range. Camera failures leave independently safe sway work intact. Existing author opt-outs and author-owned sway exclusions still apply.
 
 Auto Passenger Cameras (`dome_wagon_cameras`, formerly Wagon Cameras) has optional model-data compatibility, checked against installed revision 6 in both modifier orders. Its helper modules are loaded only when the mod is enabled. Its own generator supplies its automatic views before ours can suppress them; configured extras remain its responsibility. The adapter preserves complete existing camera entries and checks generated transforms, FOVs, and unique attachment names against every real LOD hierarchy. Added views are included in its camera-overlay layout.
 
@@ -204,7 +210,9 @@ Authors configure `metadata.swayingWaying`. Explicit `sections` select the movin
 
 Without author metadata, the mod can conservatively infer independent sections when multiple content-bearing body placement groups remain stable across every active LOD. Empty connector and skin-bone locators are excluded. Each group must have at least two support positions spanning a valid wheelbase, with distinct support centres. Otherwise stable body placement groups retain shared sway; axle-bearing groups remain the final fallback.
 
-Without an author override, sway ends at the existing LOD boundary nearest 500 m, excluding boundaries below 350 m. Ties select the shorter range. For example, boundaries at 100, 400, and 1600 m select 400 m, while boundaries at 120, 250, and 1300 m select 1300 m. Models whose entire visibility range is shorter than 350 m use all their LODs. The model's LOD count and visibility ranges are unchanged; graphics settings can scale the actual switching distances.
+Without an author override, the initial sway limit is the existing LOD boundary nearest 500 m, excluding boundaries below 350 m. Ties select the shorter range. For example, boundaries at 100, 400, and 1600 m select 400 m, while boundaries at 120, 250, and 1300 m select 1300 m. Models whose entire visibility range is shorter than 350 m use all their LODs. The model's LOD count and visibility ranges are unchanged; graphics settings can scale the actual switching distances.
+
+For trains with skinned gangways, automatic sway can stop earlier when distant LODs omit all axles. The remaining LODs must agree on the body and retain the bogies. In the tested versions this keeps sway active in LODs 0 and 1 on the JR East E257 (322 m), JR Kyushu 885 (175 m) and JR West 681 (100 m).
 
 Original animations retain their longer transformator limit even when sway stops earlier. Direct vanilla-compatible transformator limits can be extended to reach the selected sway LOD; custom-transformator limits remain an upper bound for compatibility. Models with missing or invalid visibility distances retain the previous LOD selection policy: direct transformators receive at least two active sway LODs, while higher inherited limits and custom-transformator limits are preserved. Invalid bounds produce a warning; missing optional bounds are reported only in general debug output and detailed LOD reports. Inactive LODs are left untouched unless an attachment or placement reference requires a compatible unanimated identity anchor. Named attachment anchors remain in their authored coordinate frames even when the distant node has no visual content.
 
@@ -233,6 +241,8 @@ Both commands run strict Teal checks, generate every source in a temporary direc
 Development requires Teal 0.24.5, StyLua 2.6.0, Lua 5.2 or newer, Python 3.10 or newer, Bash, and Git. `TL` can select a Teal executable; otherwise the script checks `PATH` and `~/.luarocks/bin/tl`. Set `TPF3_GAME_DIR` when the game is installed outside the default Linux Steam library; the type configuration reads definitions from that installation's `api/tealdef` and `base/tealdef` directories.
 
 Set `LUA=/path/to/lua5.2` to run validation, settings export, and installed-model checks with the game's Lua version. Release checks should include Lua 5.2 execution as well as the syntax and type checks.
+
+Open the mod directory as the workspace root for Lua Language Server. Its `.luarc.json` selects Lua 5.2, recognises the game's `data` entry point and `getCurrentModId` function, and treats `ug_require` as a module loader. An underscore prefix marks intentionally unused callback arguments. Teal checks the imported modules' types against the game and mod definitions.
 
 The game embeds Lua 5.2. Teal's `5.1` generation target converts bitwise operators to the game's built-in `bit32` functions; Teal has no separate `5.2` target. StyLua explicitly parses generated code as Lua 5.2 so newer syntax fails validation before runtime files are replaced. Hash multiplication uses exact partial products within double precision. Regression fixtures supply the required `bit32` operations when testing under newer standalone Lua versions.
 

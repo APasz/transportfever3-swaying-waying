@@ -30,6 +30,10 @@ local function cameraModel()
 	return model
 end
 
+local function cabOf(model)
+	return assert(fixture.descendantNamed(model.lods[1].node, "cab"), "camera fixture requires a cab")
+end
+
 local function articulatedModel()
 	local model = cameraModel()
 	local root = model.lods[1].node
@@ -252,7 +256,7 @@ end
 
 do
 	local model = cameraModel()
-	local cab = fixture.descendantNamed(model.lods[1].node, "cab")
+	local cab = cabOf(model)
 	cab.children = { { name = "crew_mount", transf = fixture.identity() } }
 	model.metadata.seatProvider.seats[1].group = "crew_mount"
 	cab.animations = {
@@ -281,18 +285,33 @@ do
 	assert(math.abs(cameraPose(model, cameras[2])[14] - before[14]) > 0.01, "safe cameras still follow body sway")
 end
 
-for _, animation in ipairs({
-	constants.BASE_TILT_ANIMATION,
-	"jr_e353_series_tf3::/vehicle/train/jr_east_e353/ani/tilt_15.ani",
+local sonicCab = "jrk_885_white_sonic_1::/vehicle/train/jrk885/cab.mdl"
+for _, case in ipairs({
+	{ animation = constants.BASE_TILT_ANIMATION },
+	{ animation = constants.BASE_TILT_ANIMATION:sub(3) },
+	{ animation = "jr_e353_series_tf3::/vehicle/train/jr_east_e353/ani/tilt_15.ani" },
+	{ animation = "ani/tilt.ani", file = sonicCab },
+	{ animation = "ani/tilt.ani", file = "jrc_383_shinano_1::/vehicle/train/jrc383/cab.mdl" },
+	{ animation = "::ani/tilt.ani", file = sonicCab, unsafe = true },
+	{ animation = "other::/ani/tilt.ani", file = sonicCab, unsafe = true },
+	{ animation = "ani/tilt.ani", file = "other::/vehicle/train/jrk885/cab.mdl", unsafe = true },
+	{ animation = "ani/tilt.ani", file = "jrk_885_white_sonic_1::/vehicle/train/other/cab.mdl", unsafe = true },
 }) do
 	local model = cameraModel()
-	local cab = fixture.descendantNamed(model.lods[1].node, "cab")
-	cab.animations = { tilt = { type = "FILE_REF", params = { id = animation } } }
-	local cameras = apply(model, "Both")
+	local cab = cabOf(model)
+	cab.animations = { tilt = { type = "FILE_REF", params = { id = case.animation } } }
+	local cameras = apply(model, "Both", true, false, case.file)
 	local stable = cameraPose(model, cameras[1])
 	cab.transf = transform(2, 1, 0.5, 0.4)
 	samePose(cameraPose(model, cameras[1]), stable, "tilt does not move the stable camera")
-	assert(math.abs(cameraPose(model, cameras[2])[1] - stable[1]) > 0.01, "known tilt remains part of the Sway view")
+	if case.unsafe then
+		samePose(cameraPose(model, cameras[2]), stable, "matching a relative filename alone cannot allow camera motion")
+	else
+		assert(
+			math.abs(cameraPose(model, cameras[2])[1] - stable[1]) > 0.01,
+			"known tilt remains part of the Sway view"
+		)
+	end
 end
 
 do
@@ -481,7 +500,7 @@ end
 do
 	local model = cameraModel()
 	local root = model.lods[1].node
-	local cab = fixture.descendantNamed(root, "cab")
+	local cab = cabOf(model)
 	cab.animations = { tilt = { type = "FILE_REF", params = { id = constants.BASE_TILT_ANIMATION } } }
 	root.children[#root.children + 1] = { name = "untilted_body", transf = fixture.identity() }
 	local seat = model.metadata.seatProvider.seats[1]
@@ -556,7 +575,7 @@ do
 	equal(model.metadata.cameraConfig.positions[1].fov, false, "invalid existing FOVs are preserved and diagnosed")
 	assert(harness.warnings[#harness.warnings]:find("Camera FOV", 1, true), "invalid camera FOVs are diagnosed")
 	model = cameraModel()
-	local cab = fixture.descendantNamed(model.lods[1].node, "cab")
+	local cab = cabOf(model)
 	cab.transf[1], cab.transf[2], cab.transf[3] = 0, 0, 0
 	model.metadata.seatProvider.seats[2] = { crew = true, group = "RootNode", transf = fixture.identity() }
 	local cameras = apply(model, "Both")
@@ -631,7 +650,7 @@ for _, case in ipairs({
 }) do
 	local model = cameraModel()
 	model.lods[1].node.transf = transform(3, -2, 1, case.rootYaw)
-	fixture.descendantNamed(model.lods[1].node, "cab").transf = transform(2, 1, 0.5, case.cabYaw)
+	cabOf(model).transf = transform(2, 1, 0.5, case.cabYaw)
 	local seats = {}
 	for index, yaw in ipairs(case.yaws) do
 		seats[index] = {
@@ -939,12 +958,9 @@ end
 do
 	local wagon = dofile("tests/support/wagon_cameras.lua").new()
 	local logic, extra = wagon.logic, wagon.extras[1]
-	logic.findModelEntries = function(_, fileName)
-		equal(fileName, "tests::/cameras.mdl", "compatibility forwards the model resource name")
-		return {}
-	end
 	for _, automaticEnabled in ipairs({ false, true }) do
 		for _, order in ipairs({ "before", "after" }) do
+			wagon.lastModel = nil
 			local env = dofile("tests/support/model_environment.lua").new()
 			env.overrides["dome_wagon_cameras::/camera_logic.lua"] = logic
 			env.overrides["dome_wagon_cameras::/camera_positions.lua"] = { default = {} }
@@ -969,6 +985,7 @@ do
 				{ swayEnabled = true, cameraMode = "Both", extraCameras = not automaticEnabled }
 			)
 			if order == "after" then
+				equal(wagon.lastModel, "tests::/cameras.mdl", "compatibility forwards the model resource name")
 				wagon.apply("tests::/cameras.mdl", model)
 			end
 			local cameras = model.metadata.cameraConfig.positions

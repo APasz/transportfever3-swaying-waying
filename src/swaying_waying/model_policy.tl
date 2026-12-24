@@ -330,6 +330,8 @@ local function distanceLodCount(fileName: string, lods: {any}): integer | nil
     return closestCount
 end
 
+-- Return the requested sway range and the original callback range separately.
+-- Body detection can shorten the former before we decide whether to extend callbacks.
 local function injectionLodCount(
     fileName: string,
     lods: {any},
@@ -338,9 +340,7 @@ local function injectionLodCount(
     originalTransformator: any
 ): integer, integer | nil
     if options.skipFromLod ~= nil then
-        local authored = options.skipFromLod as integer
-        local inherited = activeLodCount(lods, transformatorConfig)
-        return authored, math.max(authored, inherited)
+        return options.skipFromLod as integer, activeLodCount(lods, transformatorConfig)
     end
     local distanceCount = distanceLodCount(fileName, lods)
     local defaultCount = distanceCount or math.min(#lods, FALLBACK_ACTIVE_LOD_COUNT)
@@ -360,18 +360,10 @@ local function injectionLodCount(
         return distanceCount or #lods, #lods
     end
     local inheritedCount = math.min(#lods, inherited)
-    if distanceCount ~= nil then
-        local swayCount = compatibility.isDirect(originalTransformator)
-            and distanceCount as integer
-            or math.min(distanceCount as integer, inheritedCount)
-        return swayCount, swayCount > inheritedCount and swayCount or nil
+    if compatibility.isDirect(originalTransformator) then
+        return distanceCount or math.max(defaultCount, inheritedCount), inherited
     end
-    if inheritedCount < defaultCount
-        and compatibility.isDirect(originalTransformator)
-    then
-        return defaultCount, defaultCount
-    end
-    return inheritedCount, nil
+    return math.min(distanceCount or #lods, inheritedCount), inherited
 end
 
 local function transformatorName(config: DynamicTable | nil): string | nil

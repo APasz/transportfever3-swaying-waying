@@ -302,9 +302,7 @@ end
 
 local function injectionLodCount(fileName, lods, transformatorConfig, options, originalTransformator)
 	if options.skipFromLod ~= nil then
-		local authored = options.skipFromLod
-		local inherited = activeLodCount(lods, transformatorConfig)
-		return authored, math.max(authored, inherited)
+		return options.skipFromLod, activeLodCount(lods, transformatorConfig)
 	end
 	local distanceCount = distanceLodCount(fileName, lods)
 	local defaultCount = distanceCount or math.min(#lods, FALLBACK_ACTIVE_LOD_COUNT)
@@ -322,15 +320,10 @@ local function injectionLodCount(fileName, lods, transformatorConfig, options, o
 		return distanceCount or #lods, #lods
 	end
 	local inheritedCount = math.min(#lods, inherited)
-	if distanceCount ~= nil then
-		local swayCount = compatibility.isDirect(originalTransformator) and distanceCount
-			or math.min(distanceCount, inheritedCount)
-		return swayCount, swayCount > inheritedCount and swayCount or nil
+	if compatibility.isDirect(originalTransformator) then
+		return distanceCount or math.max(defaultCount, inheritedCount), inherited
 	end
-	if inheritedCount < defaultCount and compatibility.isDirect(originalTransformator) then
-		return defaultCount, defaultCount
-	end
-	return inheritedCount, nil
+	return math.min(distanceCount or #lods, inheritedCount), inherited
 end
 
 local function transformatorName(config)

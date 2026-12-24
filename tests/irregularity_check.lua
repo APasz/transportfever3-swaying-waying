@@ -4,6 +4,12 @@ local motion = harness.require("apasz_swaying_waying::/swaying_waying/motion.lua
 local config = harness.require("apasz_swaying_waying::/swaying_waying/motion_config.lua")
 local near = dofile("tests/assertions.lua").near
 
+local function forbiddenSampler(message)
+	return function(_coordinate, _seed, _cache)
+		error(message, 2)
+	end
+end
+
 -- Fixed vectors catch precision loss in the game's double-only Lua 5.2 arithmetic.
 for _, vector in ipairs({
 	{ 0, 0, 0.63585668425910569, -0.55794751824763311 },
@@ -140,6 +146,7 @@ end
 do
 	local fixture = dofile("tests/support/wave_fixture.lua")
 	local lateral, warp = irregularity.lateral, irregularity.warp
+	local noLateral = forbiddenSampler("disabled roll must not sample lateral irregularity")
 	for _, profile in ipairs({ "QUICK", "DEFAULT", "SLOW" }) do
 		for _, shared in ipairs({ false, true }) do
 			local state = fixture(motion, profile, 101, 257, 0)
@@ -158,9 +165,7 @@ do
 			settings.rollIntensity = 0
 			local expectedRoll = motion.animationTime(sample, settings)
 			assert(expectedRoll ~= 2500, "disabled-roll checks retain active curve lean")
-			irregularity.lateral = function()
-				error("disabled roll must not sample lateral irregularity")
-			end
+			irregularity.lateral = noLateral
 			irregularity.warp = function(coordinate, seed, cached)
 				assert(cached ~= sample.irregularity.spacingLateral, "disabled roll must not sample lateral spacing")
 				return warp(coordinate, seed, cached)
@@ -206,9 +211,7 @@ do
 	settings.curveLeanIntensity = 0
 	config.shortWave, config.longWave, config.thirdWave = false, false, false
 	local warp = irregularity.warp
-	irregularity.warp = function()
-		error("disabled short wave must not sample spacing")
-	end
+	irregularity.warp = forbiddenSampler("disabled short wave must not sample spacing")
 	assert(motion.hasProceduralMotion(settings), "irregularity is an independent procedural source")
 	local roll, heave, pitch = motion.animationTimes(sample, settings, geometry)
 	assert(roll ~= 2500 and heave ~= 2500 and pitch ~= 2500, "irregularity can drive each axis on its own")

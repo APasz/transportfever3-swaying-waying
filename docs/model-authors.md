@@ -145,7 +145,9 @@ For emitted models, groups with both `models` and `locators` in the wiki's `tran
 
 This cutoff affects sway. Original animations keep their longer transformator range: an original limit of 4 remains 4 when sway stops at 2. An explicit sway limit may extend the original range, including for a custom transformator, so choose an extension only when that transformator supports the additional LODs.
 
-Without an override, the [automatic LOD policy](../README.md#track-and-vehicle-response) applies.
+Without an override, the [automatic LOD policy](../README.md#track-and-vehicle-response) applies. On rigs with skinned gangways, the adapter can shorten the automatic range if the last LODs omit all axles. The detailed LODs must agree on the body group and retain the same number of bogies and axles. An explicit `skipFromLod` stays strict. If a requested LOD cannot be adapted, the whole model keeps its original configuration.
+
+For automatic detection of a tilting body with skinned accessories, keep the tilt group beside the bogies. Put rigid body geometry and the accessory skins directly under it. Each accessory skin needs at least one animated bone, and its bones must be leaf nodes without meshes or independent placements. Keep gangways and separately placed fittings outside the tilt group. Use [explicit sections](#selecting-a-single-body) to select a different body layout.
 
 ## Configuration errors
 

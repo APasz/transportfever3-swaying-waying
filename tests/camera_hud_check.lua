@@ -171,12 +171,10 @@ do
 	local disabled = gui.new()
 	disabled.cameraConfig.hudEnabled = false
 	disabled.modParams = { apasz_swaying_waying = { apasz_swaying_waying_camera_hud = 2 } }
-	local requireModule = disabled.require
-	disabled.require = function(name)
+	disabled.setLoader(function(name)
 		assert(not name:match("^::/gui/"), "disabled HUD must not load native UI modules")
-		return requireModule(name)
-	end
-	_G.ug_require = disabled.require
+		return disabled.require(name)
+	end)
 	local push, pop = disabled.freeCam.FreeCamTool.push, disabled.freeCam.FreeCamTool.pop
 	disabled
 		.require("apasz_swaying_waying::/gui/swaying_waying/camera_hud.script.lua")
@@ -325,10 +323,11 @@ do
 	overlay.calloutChildren[1] = callout
 	local calloutRecipe, freeCamRecipe = overlay.calloutContainer, overlay.freeCam.FreeCamOptions
 	local floatingLayout = overlay.builtin.FloatingLayout
-	local previousCalls = 0
-	_react.recipeReplace[overlay.react.GetRecipeId(floatingLayout)] = function(params)
-		previousCalls = previousCalls + 1
-		return overlay.react.CallOriginalRecipe(floatingLayout, params)
+	local layoutId = overlay.react.GetRecipeId(floatingLayout)
+	local forwarded
+	_react.recipeReplace[layoutId] = function(...)
+		forwarded = table.pack(...)
+		return overlay.react.CallOriginalRecipe(floatingLayout, forwarded[forwarded.n])
 	end
 	overlay.require("apasz_swaying_waying::/gui/swaying_waying/camera_hud.script.lua").doReplace(overlay.replacementApi)
 	overlay.render()
@@ -347,7 +346,20 @@ do
 	local calloutLayout = tree.params.children[2]
 	equal(calloutLayout.params.children[2], callout, "existing callouts stay above the HUD")
 	equal(calloutLayout.params.children[1].params.overflowMode, "keep-inside", "the HUD is clamped inside the viewport")
-	assert(previousCalls > 0, "an existing floating-layout replacement still runs")
+	equal(forwarded.n, 1, "the previous layout renderer receives the original argument count")
+	local prefixed = overlay.react.RegisterRecipe("CalloutContainer", function(args)
+		return _react.recipeReplace[layoutId](table.unpack(args, 1, args.n))
+	end)
+	local ref, style, layout = {}, {}, { children = overlay.calloutChildren }
+	for _, args in ipairs({ table.pack(ref, layout), table.pack(style, layout), table.pack(ref, style, layout) }) do
+		prefixed(args)
+		equal(forwarded.n, args.n, "forward the layout ref and style")
+		for i = 1, args.n - 1 do
+			equal(forwarded[i], args[i], "optional arguments keep their identity and order")
+		end
+		equal(forwarded[args.n].children[2], callout, "only the final layout argument receives the HUD")
+		equal(#layout.children, 1, "the original layout keeps its children")
+	end
 	local untouched = {}
 	local unrelated = overlay.react.RegisterRecipe("UnrelatedFloatingLayout", function()
 		return overlay.builtin.FloatingLayout({ children = untouched })

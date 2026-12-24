@@ -55,45 +55,50 @@ local record WagonCameraLogic
     camerasFromLayout: function(any): {SwayingWaying.CameraPosition}
 end
 
+local record WagonCameraAdapter
+    logic: WagonCameraLogic
+    settings: RawTable
+end
+
 local checked = false
-local logic: WagonCameraLogic | nil = nil
-local list: RawTable | nil = nil
+local cachedAdapter: WagonCameraAdapter | nil = nil
 local CAMERA_MOD_ID = "dome_wagon_cameras"
 local LAYOUT_KEY = "domeWagonCameras"
 local ROOT_NODE = constants.ROOT_NODE
 
 local function reset()
-    checked, logic, list = false, nil, nil
+    checked, cachedAdapter = false, nil
 end
 
-local function ensureLoaded(): boolean
-    if not compatibility.isModEnabled(CAMERA_MOD_ID) then
-        return false
+local function loadAdapter(candidate: any): WagonCameraAdapter
+    local module = values.asTable(candidate)
+    assert(module ~= nil, "Wagon Cameras logic must be a table")
+    for _, name in ipairs({ "normalizeList", "nodeNames", "layout", "findModelEntries", "camerasFromLayout" }) do
+        assert(type((module as RawTable)[name]) == "function", "Wagon Cameras is missing " .. name)
     end
-    if not checked then
-        checked = true
-        local loaded, candidate = pcall(ug_require, CAMERA_MOD_ID .. "::/camera_logic.lua")
-        if loaded then
-            local valid, failure = pcall(function(): boolean
-                local module = values.asTable(candidate)
-                assert(module ~= nil, "Wagon Cameras logic must be a table")
-                for _, name in ipairs({ "normalizeList", "nodeNames", "layout", "findModelEntries", "camerasFromLayout" }) do
-                    assert(type((module as RawTable)[name]) == "function", "Wagon Cameras is missing " .. name)
-                end
-                local adapter = module as WagonCameraLogic
-                local raw = ug_require(CAMERA_MOD_ID .. "::/camera_positions.lua")
-                local settings = adapter.normalizeList(raw)
-                assert(values.asTable(settings) ~= nil and values.asTable(settings.default) ~= nil,
-                    "Invalid Wagon Cameras configuration")
-                list, logic = settings, adapter
-                return true
-            end)
-            if not valid then
-                logger.warnOnce("wagon-cameras:module", "Wagon Cameras integration unavailable: " .. tostring(failure))
-            end
-        end
+    local logic = module as WagonCameraLogic
+    local settings = logic.normalizeList(ug_require(CAMERA_MOD_ID .. "::/camera_positions.lua"))
+    assert(values.asTable(settings) ~= nil and values.asTable(settings.default) ~= nil,
+        "Invalid Wagon Cameras configuration")
+    return { logic = logic, settings = settings }
+end
+
+local function cameraAdapter(): WagonCameraAdapter | nil
+    if not compatibility.isModEnabled(CAMERA_MOD_ID) then return nil end
+    if checked then return cachedAdapter end
+    checked = true
+    local loaded, candidate = pcall(ug_require, CAMERA_MOD_ID .. "::/camera_logic.lua")
+    if not loaded then
+        logger.debug("Optional Wagon Cameras module unavailable: " .. tostring(candidate))
+        return nil
     end
-    return logic ~= nil
+    local valid, adapter = pcall(loadAdapter, candidate)
+    if valid then
+        cachedAdapter = adapter as WagonCameraAdapter
+    else
+        logger.warnOnce("wagon-cameras:module", "Wagon Cameras integration unavailable: " .. tostring(adapter))
+    end
+    return cachedAdapter
 end
 
 local enum CompatibilityStage
@@ -249,7 +254,8 @@ local function prepare(fileName: string, model: RawTable, generate: boolean): bo
     local metadata = model.metadata as RawTable
     local custom = values.asTable(metadata.metadata)
     local existing = custom ~= nil and (custom as RawTable)[LAYOUT_KEY] or nil
-    if not ensureLoaded() and existing == nil then
+    local adapter = cameraAdapter()
+    if adapter == nil and existing == nil then
         return false, false
     end
     return isolated(fileName, model, "preparation", function(draft: RawTable): boolean
@@ -259,8 +265,9 @@ local function prepare(fileName: string, model: RawTable, generate: boolean): bo
         local layout = payload ~= nil and (payload as RawTable)[LAYOUT_KEY] or nil
         if layout ~= nil then
             layoutOf(draft, layout)
-        elseif generate then
-            local module, settings = logic as WagonCameraLogic, list as RawTable
+        elseif generate and adapter ~= nil then
+            local active = adapter as WagonCameraAdapter
+            local module, settings = active.logic, active.settings
             local names, tree = module.nodeNames(draft)
             local prepared = layoutOf(draft,
                 module.layout(fields, settings.default, module.findModelEntries(settings, fileName), names, tree))

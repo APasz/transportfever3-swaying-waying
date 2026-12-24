@@ -20,16 +20,10 @@ local function new()
 			return value < 0 and -result or result
 		end
 	local harness = { modules = {}, overrides = {}, messages = {}, warnings = {}, verbose = {}, errors = {} }
-	-- Keep standalone-only globals out of mod code; model loading in TPF3 omits these.
-	local environment = setmetatable({}, {
-		__index = function(_, key)
-			if key ~= "rawget" and key ~= "rawequal" then
-				return _G[key]
-			end
-		end,
-		__newindex = _G,
-	})
-	_G.log = {
+	local function getCurrentModId()
+		return harness.require("apasz_swaying_waying::/swaying_waying/constants.lua").MOD_ID
+	end
+	local testLog = {
 		message = function(message)
 			harness.messages[#harness.messages + 1] = message
 		end,
@@ -47,6 +41,7 @@ local function new()
 	harness.overrides["apasz_swaying_waying::/swaying_waying/curvature_probe_config.lua"] = false
 	harness.overrides["apasz_swaying_waying::/swaying_waying/lod_probe_config.lua"] = false
 	harness.overrides["apasz_swaying_waying::/swaying_waying/motion_config.lua"] = dofile("tests/motion_config.lua")
+	local environment = { getCurrentModId = getCurrentModId, log = testLog }
 	function harness.require(name)
 		if harness.overrides[name] ~= nil then
 			return harness.overrides[name]
@@ -60,7 +55,27 @@ local function new()
 		harness.modules[name] = module
 		return module
 	end
+	function harness.setLoader(loader)
+		assert(type(loader) == "function", "Expected a resource loader")
+		environment.ug_require = loader
+	end
+	-- Bind lazy imports and logging to this context even after another harness starts.
+	harness.setLoader(harness.require)
+	setmetatable(environment, {
+		__index = function(_, key)
+			-- Model loading in TPF3 omits these standalone globals.
+			if key ~= "rawget" and key ~= "rawequal" then
+				return _G[key]
+			end
+		end,
+		__newindex = _G,
+	})
+	-- Scripts loaded directly with dofile use the current harness.
+	_G.log = testLog
 	_G.ug_require = harness.require
+	_G._ = function(text)
+		return text
+	end
 	return harness
 end
 

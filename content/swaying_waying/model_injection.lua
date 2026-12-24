@@ -6,6 +6,7 @@ if (tonumber((_VERSION or ""):match("[%d.]*$")) or 0) < 5.3 then
 	end
 end
 local ipairs = _tl_compat and _tl_compat.ipairs or ipairs
+local math = _tl_compat and _tl_compat.math or math
 local pairs = _tl_compat and _tl_compat.pairs or pairs
 local analysis = ug_require("apasz_swaying_waying::/swaying_waying/model_analysis.lua")
 local activeLodRoots = analysis.activeRoots
@@ -219,13 +220,8 @@ local function singleBodyContainer(root, model, placementGroup)
 	return container
 end
 
-local function wrapSingleBodyAttachments(bodyName, context, animations, index)
-	local entries = index.names[bodyName]
-	if entries == nil or #entries ~= 1 then
-		return
-	end
-	local body = entries[1]
-	if context.model.skinnedPlacements and body.children ~= nil then
+local function wrapSingleBodyAttachments(body, context, animations, index)
+	if context.model.skinnedBody ~= "none" and body.children ~= nil then
 		for _, child in ipairs(body.children) do
 			if not index.rigid[child] then
 				context.fixedBranches[child] = true
@@ -244,7 +240,7 @@ local function wrapSingleBodyAttachments(bodyName, context, animations, index)
 	local bodyInverse = nodes.inverse(bodyTransform)
 	if bodyInverse == nil then
 		logger.warnOnce(
-			"attachment-frame:" .. context.model.fileName .. ":" .. bodyName,
+			"attachment-frame:" .. context.model.fileName .. ":" .. nodes.name(body, ""),
 			"Cannot align body attachments to a singular or invalid transform on " .. context.model.fileName
 		)
 
@@ -305,20 +301,26 @@ end
 local function wrapAutomaticLod(root, model, singlePlacementGroup, stableTargets, animations, bodyGroups)
 	local context = lodContext(root, model, bodyGroups)
 	if stableTargets ~= nil then
+		local index = model.indices[root]
 		local bodyName = onlyGroup(stableTargets)
-		if bodyName ~= nil then
-			wrapSingleBodyAttachments(bodyName, context, animations, model.indices[root])
-		end
-		indexFixedPlacementBranches(model.placementGroups, stableTargets, context.fixedBranches, model.indices[root])
+		local entries = bodyName ~= nil and index.names[bodyName] or nil
+		local start = root
+		if entries ~= nil and #entries == 1 then
+			start = entries[1]
 
-		return wrapTargetGroups(root, stableTargets, nil, animations, context, true, false)
+			if model.skinnedBody ~= "localTilt" then
+				wrapSingleBodyAttachments(start, context, animations, index)
+			end
+		end
+		indexFixedPlacementBranches(model.placementGroups, stableTargets, context.fixedBranches, index)
+		return wrapTargetGroups(start, stableTargets, nil, animations, context, start == root, false)
 	end
 	local wrappedCount = 0
 	if singlePlacementGroup ~= nil then
 		local body = model.fixedAxleBodies ~= nil and (model.fixedAxleBodies)[root] or nil
 		local container = body or singleBodyContainer(root, model, singlePlacementGroup)
 		if body ~= nil then
-			wrapSingleBodyAttachments(nodes.name(container, ""), context, animations, model.indices[root])
+			wrapSingleBodyAttachments(container, context, animations, model.indices[root])
 		end
 		local isRoot = container == root or body ~= nil
 		local wrapped = nodes.wrap(container, context, isRoot, animations, nil)
@@ -454,7 +456,7 @@ local function addSwayNodes(
 	if not options.valid or not authoring.validateLods(fileName, options, #lods) then
 		return empty
 	end
-	local activeCount, transformatorLodCount =
+	local activeCount, inheritedCount =
 		injectionLodCount(fileName, lods, transformatorConfig, options, originalTransformator)
 
 	local attachmentBindings = references.collect(metadata)
@@ -482,7 +484,7 @@ local function addSwayNodes(
 		axleNames = names,
 		emissionGroups = emissionGroups,
 		placementGroups = targets,
-		skinnedPlacements = false,
+		skinnedBody = "none",
 		pivot = pivotHeight(modelTable),
 		references = referenceTargets,
 		wrappers = nodes.registry(indices),
@@ -508,13 +510,13 @@ local function addSwayNodes(
 	local singlePlacementGroup = onlyGroup(targets)
 	local automaticBodyTargets = nil
 	if sectionMode == "shared" and next(targets) ~= nil then
-		automaticBodyTargets, diagnostics.skinnedPlacements =
-			analysis.bodyWithSkinnedPlacements(activeRoots, targets, indices, names)
-		if diagnostics.skinnedPlacements then
-			if automaticBodyTargets == nil then
-				reports.skipped(diagnostics, lods, activeCount, "no consistent body for skinned placements")
-				return empty
-			end
+		automaticBodyTargets, diagnostics.skinnedBody =
+			analysis.bodyWithSkinnedPlacements(activeRoots, targets, indices, names, options.skipFromLod == nil)
+		if diagnostics.skinnedBody == "unsafe" then
+			reports.skipped(diagnostics, lods, activeCount, "no consistent body for skinned placements")
+			return empty
+		elseif automaticBodyTargets ~= nil then
+			activeCount = #automaticBodyTargets
 		elseif singlePlacementGroup == ROOT_NODE_NAME then
 			diagnostics.fixedAxleBodies = analysis.fixedAxleBodies(activeRoots, indices, names)
 		elseif singlePlacementGroup == nil then
@@ -549,12 +551,12 @@ local function addSwayNodes(
 	if sectionMode == "shared" then
 		wheelbases[1] = options.wheelbase or inferredWheelbase(modelTable, placement, nil)
 	end
-	local added = false
-	local wrappedCounts = {}
-	local reportedGroups = {}
+	local wrappedCounts = detailed and {} or nil
+	local reportedGroups = detailed and {} or nil
 	local modelAxisSign = sectionMode == "shared" and modelAxisSignFor(lods) or 1.0
 
-	for lodIndex, root in ipairs(activeRoots) do
+	for lodIndex = 1, activeCount do
+		local root = activeRoots[lodIndex]
 		local wrappedCount
 		local bodyGroups = detailed and {} or nil
 		if sectionMode ~= "shared" then
@@ -577,20 +579,17 @@ local function addSwayNodes(
 				bodyGroups
 			)
 		end
-		if wrappedCount > 0 then
-			added = true
-		end
-		wrappedCounts[lodIndex] = wrappedCount
-		reportedGroups[lodIndex] = bodyGroups
-	end
-	for _, wrappedCount in ipairs(wrappedCounts) do
 		if wrappedCount == 0 then
 			reports.skipped(diagnostics, lods, activeCount, "no body groups wrapped")
 			return empty
 		end
+		if wrappedCounts ~= nil and reportedGroups ~= nil then
+			wrappedCounts[lodIndex] = wrappedCount
+			reportedGroups[lodIndex] = bodyGroups
+		end
 	end
 
-	if added then
+	if activeCount > 0 then
 		local rootTarget = attachmentTargets[ROOT_NODE_NAME]
 		local defaultLabelTarget = rootTarget
 		local defaultLabels = references.defaultLabels(metadata)
@@ -639,22 +638,25 @@ local function addSwayNodes(
 	end
 	references.validate(attachmentBindings, referenceTargets, indices, nodes.validate(model, indices))
 	return {
-		added = added,
+		added = activeCount > 0,
 		attachments = attachmentTargets,
 		wrappers = diagnostics.wrappers,
 		modelAxisSign = modelAxisSign,
 		activeLodCount = activeCount,
-		transformatorLodCount = transformatorLodCount,
+		transformatorLodCount = inheritedCount ~= nil and math.max(activeCount, inheritedCount) or nil,
 		wheelbases = wheelbases,
 		sections = sections,
 		report = function()
 			reports.applied(diagnostics, activeCount, #lods, #sections)
-			for lodIndex, root in ipairs(activeRoots) do
+			if wrappedCounts == nil or reportedGroups == nil then
+				return
+			end
+			for lodIndex = 1, activeCount do
 				reports.active(
 					diagnostics,
 					lodIndex,
 					lods[lodIndex],
-					root,
+					activeRoots[lodIndex],
 					reportedGroups[lodIndex],
 					wrappedCounts[lodIndex],
 					nil

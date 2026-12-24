@@ -10,11 +10,6 @@ local ipairs = _tl_compat and _tl_compat.ipairs or ipairs
 local pairs = _tl_compat and _tl_compat.pairs or pairs
 local pcall = _tl_compat and _tl_compat.pcall or pcall
 local string = _tl_compat and _tl_compat.string or string
-local table = _tl_compat and _tl_compat.table or table
-local _tl_table_pack = table.pack or function(...)
-	return { n = select("#", ...), ... }
-end
-local _tl_table_unpack = unpack or table.unpack
 local cameraConfig = ug_require("apasz_swaying_waying::/swaying_waying/camera_config.lua")
 assert(type(cameraConfig.hudEnabled) == "boolean", "Camera HUD development switch must be a boolean")
 local module = { doReplace = function(_replacementApi) end }
@@ -325,12 +320,8 @@ local function install(replacementApi)
 	local tool = freeCam.FreeCamTool
 	local push, pop = tool.push, tool.pop
 	assert(type(push) == "function" and type(pop) == "function", "Camera HUD requires FreeCam tool lifecycle callbacks")
-	local function replacement(...)
-		if react.getCurrentRecipeName() ~= "CalloutContainer" then
-			return render(...)
-		end
-		local arguments = _tl_table_pack(...)
-		local params = values.asTable(arguments[arguments.n])
+	local function withHud(layout)
+		local params = values.asTable(layout)
 		assert(params ~= nil, "Camera HUD requires FloatingLayout parameters")
 		local original = params
 		local children = values.asArray(original.children)
@@ -352,8 +343,23 @@ local function install(replacementApi)
 			items[#items + 1] = item
 		end
 		extended.children = items
-		arguments[arguments.n] = extended
-		return render(_tl_table_unpack(arguments, 1, arguments.n))
+		return extended
+	end
+	local function replacement(...)
+		if react.getCurrentRecipeName() ~= "CalloutContainer" then
+			return render(...)
+		end
+
+		local count = select("#", ...)
+		local first, second, third = ...
+		if count == 1 then
+			return render(withHud(first))
+		end
+		if count == 2 then
+			return render(first, withHud(second))
+		end
+		assert(count == 3, "Camera HUD requires FloatingLayout parameters with optional ref and style")
+		return render(first, second, withHud(third))
 	end
 	replacementApi.ReplaceRecipe(builtin.FloatingLayout, replacement)
 	tool.push = function(ctx, params)

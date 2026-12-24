@@ -19,7 +19,7 @@ assert(#harness.warnings > 0, "unsafe adaptation reports a reason")
 for _, sparse in ipairs({ false, true }) do
 	local malformed = models.rail({ 100, 400 })
 	local lods, metadata = malformed.lods, malformed.metadata
-	local firstRoot, secondLod = lods[1].node, lods[2]
+	local originalRoot, secondLod = lods[1].node, lods[2]
 	metadata.swayingWaying.skipFromLod = 1
 	metadata.seats = nil
 	if sparse then
@@ -29,7 +29,7 @@ for _, sparse in ipairs({ false, true }) do
 	end
 	modifier.modify("tests::/malformed_lods_" .. tostring(sparse) .. ".mdl", malformed, config)
 	assert(
-		firstRoot.mesh == "body.msh" and firstRoot.children == nil,
+		originalRoot.mesh == "body.msh" and originalRoot.children == nil,
 		"malformed LOD arrays leave the source hierarchy unchanged"
 	)
 	assert(metadata.transformatorConfig.params == nil, "malformed LOD arrays install no runtime configuration")
@@ -230,11 +230,18 @@ do
 	local child, descendant = fixture.childNamed, fixture.descendantNamed
 	local activeCount = 2
 	local function carriage(layout)
-		local model = models.rail({ 100, 400, 1600 })
+		local model = models.rail(layout.boundaries or { 100, 400, 1600 })
 		local containerName = layout.wrapper or layout.root
 		local wheel = layout.secondWheel or "wheel2"
 		local placements = {}
-		model.metadata.swayingWaying.skipFromLod = activeCount
+		if layout.inherited then
+			model.metadata.transformatorConfig.skipFromLod = layout.inherited
+		end
+		if layout.automatic then
+			model.metadata.swayingWaying = nil
+		else
+			model.metadata.swayingWaying.skipFromLod = activeCount
+		end
 		model.metadata.railVehicle.config = { axles = { "wheel1", wheel }, fakeBogies = placements }
 		model.metadata.seatProvider = { seats = { { group = containerName } } }
 		for index, lod in ipairs(model.lods) do
@@ -261,6 +268,8 @@ do
 				child(container, "door").animations = { open_all_doors = {} }
 				children[#children + 1] = bogie(1, "wheel1")
 				children[#children + 1] = bogie(2, wheel)
+			end
+			if index <= activeCount or layout.keepGangway then
 				local bones = {}
 				children[#children + 1] = { name = "gangway", skin = "gangway.msh", children = bones }
 				for _, name in ipairs(layout.bones and layout.bones[index] or { "own", "peer" }) do
@@ -278,15 +287,37 @@ do
 		{ name = "e2", root = "RootNode", placementFrom = 3, secondWheel = "wheel1" },
 		{ name = "e7", root = "vehicle", grouped = true, bones = { { "own0", "peer0" }, { "own1", "peer1" } } },
 		{ name = "e657", root = "root", bones = { { "own", "peer", "jumper" }, { "own", "peer" } } },
+		{
+			name = "e257",
+			root = "RootNode",
+			boundaries = { 72, 322, 2450 },
+			automatic = true,
+			placementFrom = 3,
+			keepGangway = true,
+		},
+		{ name = "681", root = "RootNode", boundaries = { 35, 100, 425, 2000 }, automatic = true },
+		{
+			name = "two_distant",
+			root = "RootNode",
+			boundaries = { 35, 100, 175, 425 },
+			automatic = true,
+			inherited = 1,
+		},
 	}) do
 		local model = carriage(layout)
 		local resource = "tests::/skinned_" .. layout.name .. ".mdl"
 		local original = visuals.snapshot(model)
 		local containerName = model.metadata.seatProvider.seats[1].group
 		local warningCount = #harness.warnings
+		local originalLimit = model.metadata.transformatorConfig.skipFromLod
 		modifier.modify(resource, model, config)
 		visuals.validate(original, visuals.snapshot(model), resource)
 		assert(#harness.warnings == warningCount, resource)
+		assertions.equal(
+			model.metadata.transformatorConfig.skipFromLod,
+			math.max(originalLimit, activeCount),
+			resource .. " extends callbacks only as far as sway requires"
+		)
 		local anchor = model.metadata.seatProvider.seats[1].group
 		assert(anchor ~= containerName, resource .. " passengers must follow the body")
 		local suffix = layout.wrapper and "_" .. layout.wrapper or ""
@@ -315,19 +346,83 @@ do
 		end
 	end
 
-	for _, lod in ipairs({ 1, 2 }) do
-		local inconsistent = carriage({ root = "RootNode", placementFrom = 1 })
-		local rear = child(inconsistent.lods[lod].node, "bogie2")
-		rear.children = { { name = "nested", children = rear.children } }
-		modifier.modify("tests::/inconsistent_bogies_" .. lod .. ".mdl", inconsistent, config)
-		assert(not inconsistent.metadata.transformatorConfig.params, "rig mismatch must be independent of LOD order")
-		assert(child(inconsistent.lods[1].node, "shell"), "the first LOD remains unchanged")
+	local function expectUnsafe(model, case)
+		local root = model.lods[1].node
+		modifier.modify("tests::/unsafe_simplification_" .. case .. ".mdl", model, config)
+		assert(not model.metadata.transformatorConfig.params, "unsafe LOD range accepted: " .. case)
+		assert(model.lods[1].node == root and child(root, "shell"), "failed detection must not change earlier LODs")
 	end
+
+	local function simplified()
+		return carriage({ root = "RootNode", boundaries = { 35, 100, 425 }, automatic = true, keepGangway = true })
+	end
+	local explicit = simplified()
+	explicit.metadata.swayingWaying = { skipFromLod = 3 }
+	expectUnsafe(explicit, "explicit")
+	local partialBogie = simplified()
+	table.insert(partialBogie.lods[3].node.children, bogie(1, "wheel1"))
+	expectUnsafe(partialBogie, "partial")
+	local gap = simplified()
+	gap.lods[2].node, gap.lods[3].node = gap.lods[3].node, gap.lods[2].node
+	expectUnsafe(gap, "gap")
+
+	local missingWheel = simplified()
+	table.insert(child(missingWheel.lods[1].node, "bogie1").children, { name = "wheel1", mesh = "wheel.msh" })
+	expectUnsafe(missingWheel, "missing_wheel")
+
+	local bareFrame = simplified()
+	for index = 1, activeCount do
+		table.insert(bareFrame.lods[index].node.children, bogie(3, "wheel1"))
+	end
+	child(bareFrame.lods[2].node, "bogie3").children[2] = nil
+	expectUnsafe(bareFrame, "bare_bogie_frame")
+
+	local singleBogie = carriage({ root = "RootNode" })
+	local duplicateBone = carriage({ root = "RootNode" })
+	local frameTilt = carriage({ root = "RootNode" })
+	for index = 1, activeCount do
+		local root = singleBogie.lods[index].node
+		root.children = { child(root, "shell"), child(root, "bogie1"), child(root, "gangway") }
+		local gangway = assert(child(duplicateBone.lods[index].node, "gangway"))
+		table.insert(gangway.children, { name = "own" })
+		local frame = assert(descendant(frameTilt.lods[index].node, "frame1"))
+		frame.animations = { tilt = {} }
+	end
+	expectUnsafe(singleBogie, "single_direct_bogie")
+	expectUnsafe(duplicateBone, "duplicate_placement_bone")
+	expectUnsafe(frameTilt, "tilt_inside_bogie")
+
+	for _, nestedLods in ipairs({ { 1 }, { 2 }, { 1, 2 } }) do
+		local model = carriage({ root = "RootNode", placementFrom = 1 })
+		for _, index in ipairs(nestedLods) do
+			local rear = assert(child(model.lods[index].node, "bogie2"), "missing rear bogie")
+			rear.children = { { name = "nested", children = rear.children } }
+		end
+		expectUnsafe(model, "nested_" .. table.concat(nestedLods, "_"))
+	end
+
+	local skinnedRoot = carriage({ root = "RootNode" })
+	local noRigidBody = carriage({ root = "RootNode" })
+	for index = 1, activeCount do
+		skinnedRoot.lods[index].node.skin = "root.msh"
+		local root = noRigidBody.lods[index].node
+		local shell = child(root, "shell")
+		shell.mesh, shell.skin = nil, "shell.msh"
+		root.children = { shell, child(root, "bogie1"), child(root, "bogie2"), child(root, "gangway") }
+	end
+	expectUnsafe(skinnedRoot, "skin_root")
+	expectUnsafe(noRigidBody, "no_rigid_body")
+
+	local mixedRig = carriage({ root = "vehicle" })
+	local second = mixedRig.lods[2].node
+	second.name = "other"
+	table.insert(second.children, { name = "vehicle", mesh = "fitting.msh", animations = { tilt = {} } })
+	expectUnsafe(mixedRig, "same_name_different_role")
 
 	local grouped = carriage({ root = "vehicle", grouped = true })
 	for index = 1, activeCount do
 		local root = grouped.lods[index].node
-		local body = child(root, "body")
+		local body = assert(child(root, "body"), "missing grouped body")
 		body.children[2] = { name = "locator" }
 		root.children = {
 			body,
@@ -343,7 +438,7 @@ do
 	assert(child(root, "rearGangway"), "a second skinned connector stays outside the pivot")
 end
 
-for _, peerCount in ipairs({ 1, 2 }) do
+local function tiltingCarriage(peerCount)
 	local model = models.rail({ 30, 425, 2000 })
 	model.metadata.swayingWaying.skipFromLod = 2
 	model.metadata.railVehicle.config = { axles = { "wheel1", "wheel2" }, fakeBogies = {} }
@@ -370,6 +465,19 @@ for _, peerCount in ipairs({ 1, 2 }) do
 			lod.node.children = { { name = "devers_roulis", children = lod.node.children } }
 		end
 	end
+	return model
+end
+
+do
+	local model = tiltingCarriage(1)
+	local rear = assert(fixture.childNamed(model.lods[2].node, "bogie2"))
+	rear.children[2] = nil
+	modifier.modify("tests::/tilt_missing_axle.mdl", model, config)
+	assert(not model.metadata.transformatorConfig.params, "a bare bogie frame cannot become a rigid tilt fitting")
+end
+
+for _, peerCount in ipairs({ 1, 2 }) do
+	local model = tiltingCarriage(peerCount)
 	modifier.modify("tests::/skinned_gangways_" .. peerCount .. ".mdl", model, config)
 	for index = 1, 2 do
 		local root = model.lods[index].node
@@ -387,6 +495,45 @@ for _, peerCount in ipairs({ 1, 2 }) do
 		end
 	end
 end
+
+do
+	local model = tiltingCarriage(1)
+	model.metadata.swayingWaying = nil
+	model.lods[2].visibleTo, model.lods[3].visibleFrom = 175, 175
+	for index, lod in ipairs(model.lods) do
+		local parts = lod.node.children
+		local body = parts[1]
+		if index < 3 then
+			table.insert(body.children, { name = "arm", mesh = "arm.msh", animations = { tilt = {} } })
+			table.insert(body.children, {
+				name = "blinds",
+				skin = "blinds.msh",
+				children = { { name = "header" }, { name = "slider", animations = { draw = {} } } },
+			})
+			table.insert(parts, { name = "pantograph", mesh = "roof.msh" })
+		else
+			lod.node.children = { body, fixture.childNamed(lod.node, "gangway1") }
+		end
+	end
+	modifier.modify("tests::/local_tilt.mdl", model, config)
+	assert(model.metadata.transformatorConfig.params.swayingWaying)
+	for index, lod in ipairs(model.lods) do
+		local body = assert(fixture.childNamed(lod.node, "body_tilt"), "missing tilt group")
+		assert(body.animations.tilt and fixture.childNamed(lod.node, "gangway1"))
+		local pivot = fixture.childNamed(body, "swaying_waying_pivot_body_tilt")
+		if index < 3 then
+			assert(pivot and pivot.animations and fixture.descendantNamed(pivot, "body"), "missing active body pivot")
+			assert(fixture.descendantNamed(pivot, "arm").animations.tilt, "preserve nested tilt compensation")
+			assert(fixture.descendantNamed(pivot, "slider").animations.draw)
+			for _, part in ipairs({ "bogie1", "bogie2", "pantograph" }) do
+				assert(fixture.childNamed(lod.node, part), part .. " must stay outside body tilt")
+			end
+		else
+			assert(not pivot or not pivot.animations, "the distant shell no longer follows the tilt group")
+		end
+	end
+end
+
 do
 	local analysis = harness.require("apasz_swaying_waying::/swaying_waying/model_analysis.lua")
 	local body = { name = "body", animations = { tilt = {} }, children = { { mesh = "body.msh" } } }
@@ -394,25 +541,57 @@ do
 	local root = { name = "root", children = { body, { skin = "gangway.msh", children = { peer } } } }
 	local lods = { { node = root } }
 	local placements = { peer = true }
+	local axles = { wheel1 = true, wheel2 = true }
 	local function classify()
-		return analysis.bodyWithSkinnedPlacements({ root }, placements, analysis.index(lods, {}, placements), {})
+		return analysis.bodyWithSkinnedPlacements(
+			{ root },
+			placements,
+			analysis.index(lods, axles, placements),
+			axles,
+			true
+		)
 	end
-	local targets, recognized = classify()
-	assert(recognized and targets[1].body, "a unique rigid tilting body is selected")
+	local targets, mode = classify()
+	assert(mode == "rigidTilt" and targets[1].body, "a unique rigid tilting body is selected")
 	root.children[#root.children + 1] = { name = "other", animations = { tilt = {} }, mesh = "other.msh" }
-	targets, recognized = classify()
-	assert(recognized and targets == nil, "ambiguous tilting bodies are rejected")
+	targets, mode = classify()
+	assert(mode == "unsafe" and targets == nil, "ambiguous tilting bodies are rejected")
 	root.children[3] = nil
 	body.children[#body.children + 1] = { skin = "flex.msh" }
-	targets, recognized = classify()
-	assert(recognized and targets == nil, "skinned body content is not reparented")
+	targets, mode = classify()
+	assert(mode == "unsafe" and targets == nil, "unidentified skinned content is not reparented")
 	body.children[2] = nil
 	local otherRoot = { name = "root", children = { { name = "body", animations = { tilt = {} }, mesh = "body.msh" } } }
 	local roots = { root, otherRoot }
 	local inconsistentLods = { { node = root }, { node = otherRoot } }
-	targets, recognized =
-		analysis.bodyWithSkinnedPlacements(roots, placements, analysis.index(inconsistentLods, {}, placements), {})
-	assert(recognized and targets == nil, "missing peer bones in another active LOD are rejected")
+	targets, mode = analysis.bodyWithSkinnedPlacements(
+		roots,
+		placements,
+		analysis.index(inconsistentLods, axles, placements),
+		axles,
+		true
+	)
+	assert(mode == "unsafe" and targets == nil, "missing peer bones in another active LOD are rejected")
+
+	root.children[3], root.children[4] = bogie(1, "wheel1"), bogie(2, "wheel2")
+	local bone = { name = "slider", animations = { draw = {} } }
+	body.children[2] = { skin = "blind.msh", children = { bone } }
+	targets, mode = classify()
+	assert(mode == "localTilt" and targets[1].body)
+	body.children[3] = { name = "arm", animations = { tilt = {} }, mesh = "arm.msh" }
+	targets, mode = classify()
+	assert(mode == "localTilt" and targets[1].body, "a lone counter-tilt arm cannot become the body")
+	body.children[3] = nil
+	root.children[5] = { name = "another", animations = { tilt = {} }, mesh = "other.msh" }
+	assert(not classify(), "ambiguous sibling bodies must remain unsafe")
+	root.children[5] = nil
+	placements.slider = true
+	assert(not classify(), "independently placed bones cannot follow the body")
+	placements.slider = nil
+	bone.children = { { name = "nested" } }
+	assert(not classify(), "nested rigs are not local accessory bones")
+	bone.children, bone.animations = nil, nil
+	assert(not classify(), "a static skin may be another gangway")
 end
 for _, activeCount in ipairs({ 2, 3 }) do
 	for _, nestedBogies in ipairs({ false, true }) do

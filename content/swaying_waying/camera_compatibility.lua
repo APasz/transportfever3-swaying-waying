@@ -20,52 +20,50 @@ local constants = ug_require("apasz_swaying_waying::/swaying_waying/constants.lu
 local compatibility = ug_require("apasz_swaying_waying::/swaying_waying/model_compatibility.lua")
 
 local checked = false
-local logic = nil
-local list = nil
+local cachedAdapter = nil
 local CAMERA_MOD_ID = "dome_wagon_cameras"
 local LAYOUT_KEY = "domeWagonCameras"
 local ROOT_NODE = constants.ROOT_NODE
 
 local function reset()
-	checked, logic, list = false, nil, nil
+	checked, cachedAdapter = false, nil
 end
 
-local function ensureLoaded()
+local function loadAdapter(candidate)
+	local module = values.asTable(candidate)
+	assert(module ~= nil, "Wagon Cameras logic must be a table")
+	for _, name in ipairs({ "normalizeList", "nodeNames", "layout", "findModelEntries", "camerasFromLayout" }) do
+		assert(type((module)[name]) == "function", "Wagon Cameras is missing " .. name)
+	end
+	local logic = module
+	local settings = logic.normalizeList(ug_require(CAMERA_MOD_ID .. "::/camera_positions.lua"))
+	assert(
+		values.asTable(settings) ~= nil and values.asTable(settings.default) ~= nil,
+		"Invalid Wagon Cameras configuration"
+	)
+	return { logic = logic, settings = settings }
+end
+
+local function cameraAdapter()
 	if not compatibility.isModEnabled(CAMERA_MOD_ID) then
-		return false
+		return nil
 	end
-	if not checked then
-		checked = true
-		local loaded, candidate = pcall(ug_require, CAMERA_MOD_ID .. "::/camera_logic.lua")
-		if loaded then
-			local valid, failure = pcall(function()
-				local module = values.asTable(candidate)
-				assert(module ~= nil, "Wagon Cameras logic must be a table")
-				for _, name in ipairs({
-					"normalizeList",
-					"nodeNames",
-					"layout",
-					"findModelEntries",
-					"camerasFromLayout",
-				}) do
-					assert(type((module)[name]) == "function", "Wagon Cameras is missing " .. name)
-				end
-				local adapter = module
-				local raw = ug_require(CAMERA_MOD_ID .. "::/camera_positions.lua")
-				local settings = adapter.normalizeList(raw)
-				assert(
-					values.asTable(settings) ~= nil and values.asTable(settings.default) ~= nil,
-					"Invalid Wagon Cameras configuration"
-				)
-				list, logic = settings, adapter
-				return true
-			end)
-			if not valid then
-				logger.warnOnce("wagon-cameras:module", "Wagon Cameras integration unavailable: " .. tostring(failure))
-			end
-		end
+	if checked then
+		return cachedAdapter
 	end
-	return logic ~= nil
+	checked = true
+	local loaded, candidate = pcall(ug_require, CAMERA_MOD_ID .. "::/camera_logic.lua")
+	if not loaded then
+		logger.debug("Optional Wagon Cameras module unavailable: " .. tostring(candidate))
+		return nil
+	end
+	local valid, adapter = pcall(loadAdapter, candidate)
+	if valid then
+		cachedAdapter = adapter
+	else
+		logger.warnOnce("wagon-cameras:module", "Wagon Cameras integration unavailable: " .. tostring(adapter))
+	end
+	return cachedAdapter
 end
 
 local function isolated(fileName, model, stage, update)
@@ -241,7 +239,8 @@ local function prepare(fileName, model, generate)
 	local metadata = model.metadata
 	local custom = values.asTable(metadata.metadata)
 	local existing = custom ~= nil and (custom)[LAYOUT_KEY] or nil
-	if not ensureLoaded() and existing == nil then
+	local adapter = cameraAdapter()
+	if adapter == nil and existing == nil then
 		return false, false
 	end
 	return isolated(fileName, model, "preparation", function(draft)
@@ -251,8 +250,9 @@ local function prepare(fileName, model, generate)
 		local layout = payload ~= nil and (payload)[LAYOUT_KEY] or nil
 		if layout ~= nil then
 			layoutOf(draft, layout)
-		elseif generate then
-			local module, settings = logic, list
+		elseif generate and adapter ~= nil then
+			local active = adapter
+			local module, settings = active.logic, active.settings
 			local names, tree = module.nodeNames(draft)
 			local prepared = layoutOf(
 				draft,

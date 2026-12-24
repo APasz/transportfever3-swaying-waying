@@ -49,6 +49,16 @@ assert(harness.verbose[1] == "[Swaying Waying] development detail", "the local d
 assert(not pcall(fixture, "invalid"), "invalid debug switches fail explicitly")
 
 do
+	local contexts = dofile("tests/support/harness.lua")
+	local first = contexts.new()
+	first.overrides["apasz_swaying_waying::/swaying_waying/logging_config.lua"] = true
+	local second = contexts.new()
+	local firstLogger = first.require("apasz_swaying_waying::/swaying_waying/logger.lua")
+	firstLogger.debug("first context")
+	assert(#first.verbose == 1 and #second.verbose == 0, "lazy imports and log output stay in their own context")
+end
+
+do
 	local absent = dofile("tests/support/harness.lua").new()
 	local compatibility = absent.require("apasz_swaying_waying::/swaying_waying/model_compatibility.lua")
 	compatibility.configure({ just_more_weather_1 = {} })

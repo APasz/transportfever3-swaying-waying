@@ -1,14 +1,11 @@
 local manifest = dofile(assert(arg[1], "Expected model-check manifest"))
 local harness = dofile("tests/support/harness.lua").new()
 harness.overrides["apasz_swaying_waying::/swaying_waying/logging_config.lua"] = manifest.verbose
-_G._ = function(value)
-	return value
-end
 math.pow = math.pow or function(base, exponent)
 	return base ^ exponent
 end
 local requireResource = dofile("tests/support/resource_loader.lua").new(manifest.roots, harness.require)
-_G.ug_require = requireResource
+harness.setLoader(requireResource)
 local modifier = harness.require("apasz_swaying_waying::/swaying_waying/model_modifier.lua")
 local allModParams = {}
 for namespace in pairs(manifest.roots) do

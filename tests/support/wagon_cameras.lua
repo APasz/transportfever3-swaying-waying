@@ -11,16 +11,19 @@ local function new(options)
 	local automatic = options.automatic or { camera(0, 0, 2), camera(-3, 0, 2) }
 	local extras = options.extras or { camera(0, 1, 2) }
 	local logic = {}
+	local wagon = { logic = logic, config = { default = {} }, extras = extras, normalizations = 0 }
 	function logic.normalizeList(raw)
+		wagon.normalizations = wagon.normalizations + 1
 		return { default = raw.default or {} }
 	end
 	function logic.nodeNames()
 		return {}, {}
 	end
-	function logic.findModelEntries()
+	function logic.findModelEntries(_, fileName)
+		wagon.lastModel = fileName
 		return {}
 	end
-	function logic.layout(metadata)
+	function logic.layout(metadata, defaults)
 		local original, configured = {}, {}
 		if not metadata.noWagonCameras then
 			for _, position in ipairs(extras) do
@@ -37,7 +40,7 @@ local function new(options)
 		return {
 			carrier = "RAIL",
 			groups = {},
-			default = { position = { 0, 0, 2 }, yaw = 0, fov = 65 },
+			default = { position = { 0, 0, 2 }, yaw = 0, fov = defaults and defaults.fov or 65 },
 			original = original,
 			defaults = not metadata.noWagonCameras and #original == 0,
 			extra = configured,
@@ -66,8 +69,8 @@ local function new(options)
 		end
 		return positions
 	end
-	local function apply(_, model)
-		local layout = logic.layout(model.metadata)
+	function wagon.apply(_, model)
+		local layout = logic.layout(model.metadata, wagon.config.default)
 		local positions = logic.camerasFromLayout(layout)
 		if #positions > 0 then
 			model.metadata.cameraConfig = { positions = positions }
@@ -77,7 +80,7 @@ local function new(options)
 		end
 		return model
 	end
-	return { logic = logic, config = { default = {} }, apply = apply, extras = extras }
+	return wagon
 end
 
 return { new = new }

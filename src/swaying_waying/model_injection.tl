@@ -252,15 +252,12 @@ local function singleBodyContainer(
 end
 
 local function wrapSingleBodyAttachments(
-    bodyName: string,
+    body: ModelNode,
     context: SwayingWaying.LodContext,
     animations: SwayingWaying.MotionAnimations | nil,
     index: SwayingWaying.NodeIndex
 )
-    local entries = index.names[bodyName]
-    if entries == nil or #entries ~= 1 then return end
-    local body = entries[1]
-    if context.model.skinnedPlacements and body.children ~= nil then
+    if context.model.skinnedBody ~= "none" and body.children ~= nil then
         -- Another connector can share the rig without owning a placement bone.
         for _, child in ipairs(body.children as {ModelNode}) do
             if not index.rigid[child] then context.fixedBranches[child] = true end
@@ -274,7 +271,7 @@ local function wrapSingleBodyAttachments(
     local bodyInverse = nodes.inverse(bodyTransform)
     if bodyInverse == nil then
         logger.warnOnce(
-            "attachment-frame:" .. context.model.fileName .. ":" .. bodyName,
+            "attachment-frame:" .. context.model.fileName .. ":" .. nodes.name(body, ""),
             "Cannot align body attachments to a singular or invalid transform on " .. context.model.fileName
         )
         return
@@ -347,24 +344,26 @@ local function wrapAutomaticLod(
 ): integer
     local context = lodContext(root, model, bodyGroups)
     if stableTargets ~= nil then
+        local index = model.indices[root]
         local bodyName = onlyGroup(stableTargets as StringSet)
-        if bodyName ~= nil then
-            wrapSingleBodyAttachments(bodyName as string, context, animations, model.indices[root])
+        local entries = bodyName ~= nil and index.names[bodyName] or nil
+        local start = root
+        if entries ~= nil and #entries == 1 then
+            start = entries[1]
+            -- The authored tilt already separates body-local parts from roof gear and connectors.
+            if model.skinnedBody ~= "localTilt" then
+                wrapSingleBodyAttachments(start, context, animations, index)
+            end
         end
-        indexFixedPlacementBranches(
-            model.placementGroups,
-            stableTargets as StringSet,
-            context.fixedBranches,
-            model.indices[root]
-        )
-        return wrapTargetGroups(root, stableTargets as StringSet, nil, animations, context, true, false)
+        indexFixedPlacementBranches(model.placementGroups, stableTargets as StringSet, context.fixedBranches, index)
+        return wrapTargetGroups(start, stableTargets as StringSet, nil, animations, context, start == root, false)
     end
     local wrappedCount = 0
     if singlePlacementGroup ~= nil then
         local body = model.fixedAxleBodies ~= nil and (model.fixedAxleBodies as {ModelNode: ModelNode})[root] or nil
         local container = body or singleBodyContainer(root, model, singlePlacementGroup as string)
         if body ~= nil then
-            wrapSingleBodyAttachments(nodes.name(container, ""), context, animations, model.indices[root])
+            wrapSingleBodyAttachments(container, context, animations, model.indices[root])
         end
         local isRoot = container == root or body ~= nil
         local wrapped = nodes.wrap(container, context, isRoot, animations, nil)
@@ -491,7 +490,7 @@ local function addSwayNodes(
     if not options.valid or not authoring.validateLods(fileName, options, #lods) then
         return empty
     end
-    local activeCount, transformatorLodCount = injectionLodCount(
+    local activeCount, inheritedCount = injectionLodCount(
         fileName,
         lods,
         transformatorConfig,
@@ -523,7 +522,7 @@ local function addSwayNodes(
         axleNames = names,
         emissionGroups = emissionGroups,
         placementGroups = targets,
-        skinnedPlacements = false,
+        skinnedBody = "none",
         pivot = pivotHeight(modelTable),
         references = referenceTargets,
         wrappers = nodes.registry(indices),
@@ -556,13 +555,13 @@ local function addSwayNodes(
     local singlePlacementGroup = onlyGroup(targets)
     local automaticBodyTargets: {StringSet} | nil = nil
     if sectionMode == "shared" and next(targets) ~= nil then
-        automaticBodyTargets, diagnostics.skinnedPlacements =
-            analysis.bodyWithSkinnedPlacements(activeRoots, targets, indices, names)
-        if diagnostics.skinnedPlacements then
-            if automaticBodyTargets == nil then
-                reports.skipped(diagnostics, lods, activeCount, "no consistent body for skinned placements")
-                return empty
-            end
+        automaticBodyTargets, diagnostics.skinnedBody =
+            analysis.bodyWithSkinnedPlacements(activeRoots, targets, indices, names, options.skipFromLod == nil)
+        if diagnostics.skinnedBody == "unsafe" then
+            reports.skipped(diagnostics, lods, activeCount, "no consistent body for skinned placements")
+            return empty
+        elseif automaticBodyTargets ~= nil then
+            activeCount = #automaticBodyTargets
         elseif singlePlacementGroup == ROOT_NODE_NAME then
             diagnostics.fixedAxleBodies = analysis.fixedAxleBodies(activeRoots, indices, names)
         elseif singlePlacementGroup == nil then
@@ -600,12 +599,12 @@ local function addSwayNodes(
         wheelbases[1] = options.wheelbase
             or inferredWheelbase(modelTable, placement, nil)
     end
-    local added = false
-    local wrappedCounts: {integer} = {}
-    local reportedGroups: {integer: StringSet} = {}
+    local wrappedCounts: {integer} | nil = detailed and {} or nil
+    local reportedGroups: {StringSet} | nil = detailed and {} or nil
     local modelAxisSign = sectionMode == "shared" and modelAxisSignFor(lods) or 1.0
 
-    for lodIndex, root in ipairs(activeRoots) do
+    for lodIndex = 1, activeCount do
+        local root = activeRoots[lodIndex]
         local wrappedCount: integer
         local bodyGroups: StringSet | nil = detailed and {} or nil
         if sectionMode ~= "shared" then
@@ -630,20 +629,17 @@ local function addSwayNodes(
                 bodyGroups
             )
         end
-        if wrappedCount > 0 then
-            added = true
-        end
-        wrappedCounts[lodIndex] = wrappedCount
-        reportedGroups[lodIndex] = bodyGroups
-    end
-    for _, wrappedCount in ipairs(wrappedCounts) do
         if wrappedCount == 0 then
             reports.skipped(diagnostics, lods, activeCount, "no body groups wrapped")
             return empty
         end
+        if wrappedCounts ~= nil and reportedGroups ~= nil then
+            wrappedCounts[lodIndex] = wrappedCount
+            reportedGroups[lodIndex] = bodyGroups
+        end
     end
 
-    if added then
+    if activeCount > 0 then
         local rootTarget = attachmentTargets[ROOT_NODE_NAME]
         local defaultLabelTarget = rootTarget
         local defaultLabels = references.defaultLabels(metadata)
@@ -706,18 +702,19 @@ local function addSwayNodes(
     end
     references.validate(attachmentBindings, referenceTargets, indices, nodes.validate(model, indices))
     return {
-        added = added,
+        added = activeCount > 0,
         attachments = attachmentTargets,
         wrappers = diagnostics.wrappers,
         modelAxisSign = modelAxisSign,
         activeLodCount = activeCount,
-        transformatorLodCount = transformatorLodCount,
+        transformatorLodCount = inheritedCount ~= nil and math.max(activeCount, inheritedCount) or nil,
         wheelbases = wheelbases,
         sections = sections,
         report = function()
             reports.applied(diagnostics, activeCount, #lods, #sections)
-            for lodIndex, root in ipairs(activeRoots) do
-                reports.active(diagnostics, lodIndex, lods[lodIndex], root,
+            if wrappedCounts == nil or reportedGroups == nil then return end
+            for lodIndex = 1, activeCount do
+                reports.active(diagnostics, lodIndex, lods[lodIndex], activeRoots[lodIndex],
                     reportedGroups[lodIndex], wrappedCounts[lodIndex], nil)
             end
             reports.inactive(diagnostics, lods, activeCount)

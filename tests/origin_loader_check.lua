@@ -1,5 +1,6 @@
 local assertEqual = dofile("tests/assertions.lua").equal
-local paths = dofile("content/swaying_waying/resource_paths.lua")
+local harness = dofile("tests/support/harness.lua").new()
+local paths = harness.require("apasz_swaying_waying::/swaying_waying/resource_paths.lua")
 local resources = {}
 local loads = {}
 local warnings = {}
@@ -11,32 +12,25 @@ local vanilla = {
 }
 local sentinel = function() end
 _G.data = sentinel
-_G.ug_require = function(name)
-	if name == "apasz_swaying_waying::/swaying_waying/values.lua" then
-		return dofile("content/swaying_waying/values.lua")
-	elseif name == "apasz_swaying_waying::/swaying_waying/constants.lua" then
-		return dofile("content/swaying_waying/constants.lua")
-	elseif name == "apasz_swaying_waying::/swaying_waying/resource_paths.lua" then
-		return paths
-	elseif name == "apasz_swaying_waying::/swaying_waying/logger.lua" then
-		return {
-			warnOnce = function(key, message)
-				warnings[key] = message
-			end,
-			debug = function(message)
-				verbose[#verbose + 1] = message
-			end,
-		}
-	elseif name == "::/vehicle/train/shared/transformator_train.script.tl" then
-		return { train = vanilla }
-	elseif name == "::/vehicle/tram/shared/transformator_tram.script.tl" then
-		return { tram = vanilla }
+harness.overrides["apasz_swaying_waying::/swaying_waying/logger.lua"] = {
+	warnOnce = function(key, message)
+		warnings[key] = message
+	end,
+	debug = function(message)
+		verbose[#verbose + 1] = message
+	end,
+}
+harness.overrides["::/vehicle/train/shared/transformator_train.script.tl"] = { train = vanilla }
+harness.overrides["::/vehicle/tram/shared/transformator_tram.script.tl"] = { tram = vanilla }
+harness.setLoader(function(name)
+	if not name:match("^example::") then
+		return harness.require(name)
 	end
 	loads[name] = (loads[name] or 0) + 1
 	local resource = assert(resources[name], "Missing fixture: " .. name)
 	return resource()
-end
-local loader = dofile("content/swaying_waying/origin_loader.lua")
+end)
+local loader = harness.require("apasz_swaying_waying::/swaying_waying/origin_loader.lua")
 local function callbackConfig(script)
 	return {
 		updateScript = { fileName = script .. "@update" },
@@ -84,7 +78,7 @@ resources["example::/factory.script.lua"] = function()
 		end,
 	}
 end
-local shared = origin("factory")
+local shared = assert(origin("factory"), "missing factory callbacks")
 local output = {}
 shared.update({}, {}, output)
 shared.particles({}, {}, output)
@@ -106,7 +100,7 @@ resources["example::/mixed.trf.lua"] = function()
 	config.getEmittableModelsScript = { fileName = "example::/mixed.script.lua@update" }
 	return config
 end
-local mixed = origin("mixed")
+local mixed = assert(origin("mixed"), "missing mixed callbacks")
 assert(mixed.update == vanillaUpdate and mixed.particles == vanillaUpdate, "direct exports survive factory lookup")
 assert(mixed.getEmittableModels == vanillaUpdate, "cached factory exports preserve later direct lookups")
 
@@ -204,7 +198,17 @@ resources["example::/partial.trf.lua"] = function()
 end
 assert(origin("partial") == nil, "an unresolved declared optional callback must reject the wrapper")
 
-local trfFiles = paths.trfCandidates("custom.trf", "example::/vehicle/train/car.mdl")
+local modelFile = "example::/vehicle/train/car.mdl"
+assertEqual(paths.directory(modelFile), "example::/vehicle/train/", "relative animations use the model directory")
+assertEqual(paths.directory("mod-name.v1::car.mdl"), "mod-name.v1::/", "root resources retain their owner")
+assertEqual(paths.directory("/train/car.mdl"), "::/train/", "unqualified resources use the base game")
+local explicit = paths.trfCandidates("::shared/train.trf", modelFile)
+assertEqual(#explicit, 1, "a qualified resource has no alternate owner")
+assertEqual(explicit[1], "::shared/train.trf.lua", "base game shorthand keeps its namespace")
+local absolute = paths.trfCandidates("/shared/train.trf.lua", modelFile)
+assertEqual(absolute[1], "example::/shared/train.trf.lua", "absolute paths start at the owner's root")
+assertEqual(absolute[2], "::/shared/train.trf.lua", "absolute paths fall back to the base game")
+local trfFiles = paths.trfCandidates("custom.trf", modelFile)
 assertEqual(trfFiles[1], "example::/vehicle/train/custom.trf.lua", "relative transformator uses the model folder")
 assertEqual(trfFiles[2], "example::/custom.trf.lua", "relative transformator has an owner-root fallback")
 local scriptFiles, scriptMembers =
@@ -214,6 +218,7 @@ assertEqual(
 	"example::/vehicle/train/custom.script.lua",
 	"relative script uses the transformator folder"
 )
+assertEqual(scriptFiles[3], "::/vehicle/train/custom.script.lua", "relative scripts retain their base game folder")
 assertEqual(scriptMembers[1], "vehicle", "script member root is parsed")
 assertEqual(scriptMembers[2], "updateFn", "script member leaf is parsed")
 print("Origin loader checks passed")

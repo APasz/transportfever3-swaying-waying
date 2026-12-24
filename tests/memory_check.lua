@@ -15,7 +15,7 @@ local function sourceFor(settings, mode)
 end
 
 local referencePose
-for _, mode in ipairs({ "Low", "Standard", "High" }) do
+for index, mode in ipairs({ "Low", "Standard", "High" }) do
 	local harness = dofile("tests/support/harness.lua").new()
 	local constants = harness.require("apasz_swaying_waying::/swaying_waying/constants.lua")
 	constants.MAX_RUNTIME_VEHICLE_STATES = 8
@@ -82,15 +82,10 @@ for _, mode in ipairs({ "Low", "Standard", "High" }) do
 	assert(runtime.get(source, 2, 1, 0) ~= expired, "clock rewinds reset timed history")
 	assert(not pcall(settings.resolve, { memoryUsage = "Unlimited" }), "unknown memory presets fail explicitly")
 	assert(not pcall(settings.resolve, { memoryUsage = false }), "invalid binary values cannot select a memory preset")
-	getCurrentModId = function()
-		return constants.MOD_ID
-	end
 	local _, defaults = settings.read({})
 	assert(defaults.memoryUsage == "Standard", "existing saves default to Standard memory usage")
-	for index, selected in ipairs({ "Low", "Standard", "High" }) do
-		local _, config = settings.read({ [constants.MOD_ID] = { [constants.MEMORY_USAGE_PARAM_KEY] = index } })
-		assert(config.memoryUsage == selected, "mod parameters select named memory presets")
-	end
+	local _, config = settings.read({ [constants.MOD_ID] = { [constants.MEMORY_USAGE_PARAM_KEY] = index } })
+	assert(config.memoryUsage == mode, "mod parameters select named memory presets")
 	local motion = harness.require("apasz_swaying_waying::/swaying_waying/motion.lua")
 	local state = runtime.get(source, 1, 1, 16)
 	state.sample.phaseSeed, state.sample.sharedPhaseSeed = 1, 1

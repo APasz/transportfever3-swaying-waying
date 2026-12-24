@@ -309,12 +309,8 @@ local function install(replacementApi: ReactReplacementApi): boolean
     local tool = freeCam.FreeCamTool
     local push, pop = tool.push, tool.pop
     assert(type(push) == "function" and type(pop) == "function", "Camera HUD requires FreeCam tool lifecycle callbacks")
-    local function replacement(...: any): TreeNodeId
-        if react.getCurrentRecipeName() ~= "CalloutContainer" then
-            return render(...)
-        end
-        local arguments = table.pack(...)
-        local params = values.asTable(arguments[arguments.n])
+    local function withHud(layout: any): RawTable
+        local params = values.asTable(layout)
         assert(params ~= nil, "Camera HUD requires FloatingLayout parameters")
         local original = params as RawTable
         local children = values.asArray(original.children)
@@ -334,8 +330,20 @@ local function install(replacementApi: ReactReplacementApi): boolean
             items[#items + 1] = item
         end
         extended.children = items
-        arguments[arguments.n] = extended
-        return render(table.unpack(arguments, 1, arguments.n))
+        return extended
+    end
+    local function replacement(...: any): TreeNodeId
+        if react.getCurrentRecipeName() ~= "CalloutContainer" then
+            return render(...)
+        end
+        -- A one-parameter recipe can be prefixed by a ref, a style, or both.
+        -- Forward those values unchanged without packing a table on every render.
+        local count = select("#", ...)
+        local first, second, third = ...
+        if count == 1 then return render(withHud(first)) end
+        if count == 2 then return render(first, withHud(second)) end
+        assert(count == 3, "Camera HUD requires FloatingLayout parameters with optional ref and style")
+        return render(first, second, withHud(third))
     end
     replacementApi.ReplaceRecipe(builtin.FloatingLayout as LayoutRenderer, replacement)
     tool.push = function(ctx: Builtin.ToolStackContext<FreeCamOptions.FreeCamToolParam>, params: FreeCamOptions.FreeCamToolParam)
